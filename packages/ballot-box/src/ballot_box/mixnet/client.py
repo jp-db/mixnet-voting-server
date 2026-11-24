@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 
+from voting_common.blobs import pack
+
 
 class MixnetError(Exception):
     """The node refused the request (4xx) or answered something unexpected. Retrying will not help."""
@@ -70,14 +72,22 @@ class MixnetClient:
             raise MixnetError(f"{self.name}: the key's fingerprint does not match it")
         return NodeKey(pk, body["fingerprint"])
 
-    def submit_mix(self, crypto_id: bytes, pp: bytes, batch: bytes, prev_record: bytes | None) -> NodeJob:
-        """Queues the node's mix; returns the existing job if these inputs were already submitted."""
+    def submit_mix(
+        self, crypto_id: bytes, pp: bytes, batch: bytes, board: list[bytes], records: list[bytes]
+    ) -> NodeJob:
+        """Queues the node's mix; returns the existing job if these inputs were already submitted.
+
+        ``board`` is every ballot on the board, in board order, and ``records``
+        the mix records of the servers before this one: the node checks them
+        before it mixes.
+        """
         files: dict[str, Any] = {
             "pp": ("pp", pp, "application/octet-stream"),
             "batch": ("batch", batch, "application/octet-stream"),
+            "board": ("board", pack(board), "application/octet-stream"),
         }
-        if prev_record is not None:
-            files["prev_record"] = ("prev_record", prev_record, "application/octet-stream")
+        if records:
+            files["records"] = ("records", pack(records), "application/octet-stream")
         return self._job(self._call("POST", f"/elections/{crypto_id.hex()}/mix-jobs", files=files).json())
 
     def get_job(self, job_id: str) -> NodeJob:

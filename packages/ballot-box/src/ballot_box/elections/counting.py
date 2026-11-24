@@ -6,11 +6,13 @@ or after a delay, until the count is done or failed. Every step is safe to
 repeat: blobs are content-addressed, and a node returns the existing job
 when the same inputs are submitted again.
 
-Before the result is accepted the ballot box runs the public verification
-(``evmlr.verify``) over the whole board and every mix record, exactly as any
-observer can afterwards. It cannot check each node's proof as soon as it
-arrives yet: the C API only verifies the full chain. A bad record therefore
-shows up at the end, as a failed count, rather than at the next node.
+Each node gets the board and the earlier records with its input, and checks
+the chain before it mixes. The ballot box checks each record as it arrives
+(``evmlr.verify_mixes`` over the board and records 0..j), so a bad record
+fails the count at once instead of being extended by the next nodes. Before
+the result is accepted it runs the public verification (``evmlr.verify``)
+over the whole board and every mix record, exactly as any observer can
+afterwards.
 """
 
 from __future__ import annotations
@@ -79,7 +81,7 @@ def advance_count(svc: Services, question_id: uuid.UUID) -> Step:
             servers = q.election.mix_servers
             done = [st for st in t.steps if st.record_key is not None]
             if len(done) < len(servers):
-                return _mix_step(svc, t, q, pp, servers[len(done)])
+                return _mix_step(s, svc, t, q, pp, servers[len(done)])
             step = _verify_and_tally(s, svc, t, q, pp)
         except evmlr.EvmlrError as e:
             return _fail(t, f"evmlr {e.operation}: {e.status.name}")
@@ -89,7 +91,7 @@ def advance_count(svc: Services, question_id: uuid.UUID) -> Step:
         return step
 
 
-def _mix_step(svc: Services, t: Tally, q: Question, pp: bytes, server: ElectionMixServer) -> Step:
+def _mix_step(s: Session, svc: Services, t: Tally, q: Question, pp: bytes, server: ElectionMixServer) -> Step:
     j = server.position
     step = next((st for st in t.steps if st.position == j), None)
     if step is None:
@@ -106,13 +108,10 @@ def _mix_step(svc: Services, t: Tally, q: Question, pp: bytes, server: ElectionM
 
     client = svc.connect(server.node)
     assert q.crypto_id is not None  # noqa: S101 - checked by the caller
+    board = [svc.blobs.get(k) for k in board_ballots(s, q.id)]
+    earlier = [svc.blobs.get(st.record_key) for st in t.steps[:j] if st.record_key is not None]
     if step.job_id is None:
-        job = client.submit_mix(
-            q.crypto_id,
-            pp,
-            svc.blobs.get(step.input_batch_key),
-            svc.blobs.get(step.prev_record_key) if step.prev_record_key else None,
-        )
+        job = client.submit_mix(q.crypto_id, pp, svc.blobs.get(step.input_batch_key), board, earlier)
         step.job_id = job.job_id
     else:
         job = client.get_job(step.job_id)
@@ -132,6 +131,11 @@ def _mix_step(svc: Services, t: Tally, q: Question, pp: bytes, server: ElectionM
     info = evmlr.mix_info(pp, record)
     if info.server != j:
         raise MixnetError(f"{server.node.name} returned the mix record of server {info.server}, not {j}")
+    try:
+        evmlr.verify_mixes(pp, board, [*earlier, record])
+    except evmlr.EvmlrError as e:
+        # Not stored: a retry fetches the record again.
+        return _fail(t, f"mix server {j} ({server.node.name})'s record does not verify: {e.status.name}")
     step.output_batch_key = svc.blobs.put(batch)
     step.record_key = svc.blobs.put(record)
     step.info = {

@@ -23,6 +23,7 @@ from mixnet_node.app import create_app
 from mixnet_node.config import Settings
 from mixnet_node.jobs import Job, JobState, MixService
 from mixnet_node.keystore import KeyFileError, KeyStore
+from voting_common.blobs import pack
 
 TOKEN = "t" * 40
 
@@ -72,10 +73,22 @@ def new_election(nodes: list[TestClient], label: str, votes: list[int] = [10, 20
     return Election(eid, pp, ballots)
 
 
-def submit(node: TestClient, e: Election, batch: bytes, prev: bytes | None = None, pp: bytes | None = None):
-    files = {"pp": pp if pp is not None else e.pp, "batch": batch}
-    if prev is not None:
-        files["prev_record"] = prev
+def submit(
+    node: TestClient,
+    e: Election,
+    batch: bytes,
+    records: list[bytes] = [],  # noqa: B006 - never mutated
+    pp: bytes | None = None,
+    board: list[bytes] | None = None,
+):
+    """Server j's job: ``records`` are servers 0..j-1's; ``board`` defaults to the election's ballots."""
+    files = {
+        "pp": pp if pp is not None else e.pp,
+        "batch": batch,
+        "board": pack(e.ballots if board is None else board),
+    }
+    if records:
+        files["records"] = pack(records)
     return node.post(f"/elections/{e.hex}/mix-jobs", files=files)
 
 
@@ -92,8 +105,8 @@ def wait(node: TestClient, job_id: str, timeout: float = 60) -> dict:
 def mix_through(nodes: list[TestClient], e: Election) -> tuple[list[bytes], bytes]:
     """Runs both servers; returns the records and the final batch."""
     batch, records = evmlr.first_batch(e.pp, e.ballots), []
-    for j, node in enumerate(nodes):
-        r = submit(node, e, batch, records[-1] if j else None)
+    for node in nodes:
+        r = submit(node, e, batch, records)
         assert r.status_code == 202, r.text
         job = wait(node, r.json()["job_id"])
         assert job["state"] == "done", job
@@ -190,7 +203,7 @@ def test_job_reports_its_mix(nodes):
     job = wait(nodes[0], submit(nodes[0], e, batch).json()["job_id"])
     assert job["info"] == {"server": 0, "n_in": 3, "n_out": 3, "rejections": []}
     assert job["inputs"]["batch"] == hashlib.sha256(batch).hexdigest()
-    assert job["inputs"]["prev_record"] is None
+    assert job["inputs"]["records"] == hashlib.sha256(b"").hexdigest()
     record = nodes[0].get(f"/mix-jobs/{job['job_id']}/record").content
     assert job["outputs"]["record"] == hashlib.sha256(record).hexdigest()
 
@@ -219,15 +232,50 @@ def test_an_election_is_mixed_once(nodes):
 
 
 def test_failed_jobs_do_not_lock_the_election(nodes):
-    e = new_election(nodes, "too few")
-    single = evmlr.first_batch(e.pp, e.ballots[:1])
-    job = wait(nodes[0], submit(nodes[0], e, single).json()["job_id"])
+    e = new_election(nodes, "bad first batch")
+    subset = evmlr.first_batch(e.pp, e.ballots[:2])  # not the board's
+    job = wait(nodes[0], submit(nodes[0], e, subset).json()["job_id"])
     assert job["state"] == "failed"
-    assert job["error"]["status"] == "TOO_FEW"
+    assert job["error"]["status"] == "BAD_INPUT"
     assert nodes[0].get(f"/mix-jobs/{job['job_id']}/batch").status_code == 409
     r = submit(nodes[0], e, evmlr.first_batch(e.pp, e.ballots))
     assert r.status_code == 202
     assert wait(nodes[0], r.json()["job_id"])["state"] == "done"
+
+
+def test_a_single_ballot_is_mixed(nodes):
+    e = new_election(nodes, "single", votes=[7])
+    records, final = mix_through(nodes, e)
+    assert [v[0] for v in evmlr.verify(e.pp, e.ballots, evmlr.transcript(e.pp, records))] == [7]
+
+
+def test_node_refuses_to_extend_a_bad_chain(nodes):
+    e = new_election(nodes, "bad chain")
+    batch = evmlr.first_batch(e.pp, e.ballots)
+    job = wait(nodes[0], submit(nodes[0], e, batch).json()["job_id"])
+    good = nodes[0].get(f"/mix-jobs/{job['job_id']}/record").content
+    out = nodes[0].get(f"/mix-jobs/{job['job_id']}/batch").content
+
+    bad = bytearray(good)
+    bad[len(bad) // 2] ^= 1
+    job = wait(nodes[1], submit(nodes[1], e, out, [bytes(bad)]).json()["job_id"])
+    assert job["state"] == "failed" and "do not verify" in job["error"]["message"]
+    # Server 0's record against another board: also refused.
+    job = wait(nodes[1], submit(nodes[1], e, out, [good], board=e.ballots[1:]).json()["job_id"])
+    assert job["state"] == "failed" and "do not verify" in job["error"]["message"]
+    job = wait(nodes[1], submit(nodes[1], e, out, [good]).json()["job_id"])
+    assert job["state"] == "done", job
+
+
+def test_malformed_job_inputs(nodes):
+    e = new_election(nodes, "malformed")
+    batch = evmlr.first_batch(e.pp, e.ballots)
+    r = nodes[0].post(
+        f"/elections/{e.hex}/mix-jobs", files={"pp": e.pp, "batch": batch, "board": b"\x00\x00"}
+    )
+    assert r.status_code == 422
+    r = submit(nodes[0], e, batch, records=[b"a", b"b"])  # as many records as servers
+    assert r.status_code == 422
 
 
 def test_node_refuses_to_mix_another_servers_layer(nodes):

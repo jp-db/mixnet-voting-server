@@ -286,10 +286,9 @@ class VoterEntry:
     display_name: str | None = None
 
 
-MAX_VOTER_ID = 2**31 - 1
-"""evmlr's voter ids are FLINT ``slong``: 64 bits natively but 32 on wasm32,
-where ``evmlr_cast`` refuses larger ids. Ids must fit both, or voters could not
-cast from a browser."""
+MAX_VOTER_ID = 2**63 - 1
+"""evmlr's voter ids are ``int64_t`` in every build, the browser's included;
+the ballot box hands out positive ones."""
 
 
 def _new_voter_id(taken: set[int]) -> int:

@@ -7,6 +7,7 @@ session; the tests then check its pieces and the failure paths.
 from __future__ import annotations
 
 import hashlib
+import random
 import struct
 import threading
 from dataclasses import dataclass
@@ -196,11 +197,52 @@ def test_empty_board(election: Election):
     assert evmlr.verify(election.pp, [], tr) == []
 
 
-def test_single_ballot_is_not_mixed(election: Election):
-    batch = evmlr.first_batch(election.pp, election.ballots[:1])
+def test_a_single_ballot_is_mixed_and_verifies(election: Election):
+    ballots = election.ballots[:1]
+    batches, records = run_mixnet(election.pp, election.keys, ballots)
+    votes = evmlr.verify(election.pp, ballots, evmlr.transcript(election.pp, records))
+    assert votes == evmlr.results(election.pp, batches[-1])
+    assert len(votes) == 1 and votes[0][0] == CAST[0][1]
+
+
+def test_check_ballot_covers_every_byte(election: Election):
+    """Changes anywhere in a ballot, not only in its first few kilobytes, are refused."""
+    ballot = election.ballots[0]
+    rng = random.Random(7)  # noqa: S311 - reproducible test offsets
+    for offset in [100, len(ballot) // 2, len(ballot) - 1, *rng.sample(range(64, len(ballot)), 20)]:
+        bad = bytearray(ballot)
+        bad[offset] ^= 1 << rng.randrange(8)
+        assert not evmlr.is_valid_ballot(election.pp, bytes(bad)), offset
+
+
+def test_large_voter_ids(election: Election):
+    for vid in (2**31, 2**53 + 1, 2**63 - 1):
+        ballot = evmlr.cast(election.pp, vid, [1])
+        assert evmlr.check_ballot(election.pp, ballot) == vid
+
+
+# --- partial chains ------------------------------------------------------------
+
+
+def test_verify_mixes_checks_each_prefix(election: Election):
+    n_counted = len({vid for vid, _ in CAST})
+    assert evmlr.verify_mixes(election.pp, election.ballots, []) == n_counted
+    for m in range(1, K + 1):
+        n_out = evmlr.verify_mixes(election.pp, election.ballots, election.records[:m])
+        assert n_out == evmlr.mix_info(election.pp, election.records[m - 1]).n_out
+
+
+def test_verify_mixes_refuses_a_bad_chain(election: Election):
     with pytest.raises(EvmlrError) as exc:
-        evmlr.mix(election.pp, election.keys[0].keypair, batch)
-    assert exc.value.status == Status.TOO_FEW
+        evmlr.verify_mixes(election.pp, election.ballots[1:], election.records[:1])  # another board
+    assert exc.value.status == Status.INVALID
+    with pytest.raises(EvmlrError) as exc:
+        evmlr.verify_mixes(election.pp, election.ballots, election.records[1:2])  # not server 0's
+    assert exc.value.status in (Status.ARG, Status.INVALID)
+    bad = bytearray(election.records[0])
+    bad[len(bad) // 2] ^= 1
+    with pytest.raises(EvmlrError):
+        evmlr.verify_mixes(election.pp, election.ballots, [bytes(bad)])
 
 
 # --- concurrency -------------------------------------------------------------

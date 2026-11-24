@@ -1,8 +1,15 @@
 """Mix jobs: one server's step of an election, run in a worker process.
 
 A job is identified by a hash of its inputs (election id, public parameters,
-input batch and, for j > 0, the previous server's mix record), so the ballot
-box can resubmit after a timeout or a crash and get the same job back.
+input batch, the board's ballots and the mix records of servers 0..j-1), so
+the ballot box can resubmit after a timeout or a crash and get the same job
+back.
+
+**The chain is checked before mixing.** The worker first runs
+``evmlr.verify_mixes`` over the board and the earlier records, so this node
+refuses to extend a chain with a bad proof of shuffle, and as server 0 it
+checks that its input batch is the board's (``evmlr.first_batch``): the
+ballot box cannot drop or add ballots unnoticed by the first node.
 
 **One mix per election.** Once this node has mixed an input batch for an
 election, it refuses to mix a different one, and while one job is pending it
@@ -16,13 +23,6 @@ it only once you know why a second mix is needed.
 
 The lock lives in this process, so run the node as a single server process
 (one uvicorn worker); mixing itself runs in ``mix_workers`` processes.
-
-Not checked yet: that the previous servers' proofs of shuffle verify and
-chain back to the bulletin board. ``evmlr.mix`` checks that the batch is what
-the previous record says was output, but the C API has no call that
-verifies a partial chain (``evmlr_verify`` needs all k records). Until it
-does, a node trusts the ballot box for that, and the public verification
-after the count is what catches a bad chain.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 import evmlr
+from voting_common.blobs import PackError, unpack
 from voting_common.blobstore import FilesystemBlobStore, digest
 
 from .config import Settings
@@ -91,7 +92,8 @@ class Job:
     """Hex."""
     state: JobState
     inputs: dict[str, str | None]
-    """Blob keys of ``pp``, ``batch`` and ``prev_record`` (None for server 0)."""
+    """Blob keys of ``pp``, ``batch``, ``board`` (the ballots, packed) and
+    ``records`` (servers 0..j-1's mix records, packed)."""
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
     outputs: dict[str, str] | None = None
@@ -106,10 +108,10 @@ class Job:
         return cls(**{**d, "state": JobState(d["state"])})
 
 
-def job_id_for(election_id: bytes, pp_key: str, batch_key: str, prev_key: str | None) -> str:
-    h = hashlib.sha256(b"mixnet-node job v1\x00")
+def job_id_for(election_id: bytes, pp_key: str, batch_key: str, board_key: str, records_key: str) -> str:
+    h = hashlib.sha256(b"mixnet-node job v2\x00")
     h.update(election_id)
-    for key in (pp_key, batch_key, prev_key or ""):
+    for key in (pp_key, batch_key, board_key, records_key):
         h.update(key.encode() + b"\x00")
     return h.hexdigest()
 
@@ -157,23 +159,39 @@ class JobStore:
         _write_json(self.root / "elections" / f"{election_id_hex}.json", record)
 
 
+def _failed(status: str, message: str) -> dict[str, Any]:
+    return {"ok": False, "error": {"status": status, "message": message}}
+
+
 def run_mix(
-    data_dir: str, kek: bytes, election_id_hex: str, pp_key: str, batch_key: str, prev_key: str | None
+    data_dir: str,
+    kek: bytes,
+    election_id_hex: str,
+    pp_key: str,
+    batch_key: str,
+    board_key: str,
+    records_key: str,
 ) -> dict[str, Any]:
     """The job itself, in a worker process. Returns a plain dict (it crosses a pipe).
 
-    The worker decrypts the key pair itself, so the web process never holds it.
+    Checks the earlier records against the board (and, as server 0, the input
+    batch), then mixes. The worker decrypts the key pair itself, so the web
+    process never holds it.
     """
     root = Path(data_dir)
     blobs = FilesystemBlobStore(root / "blobs")
     keys = KeyStore(root / "keys", kek)
     try:
-        pp = blobs.get(pp_key)
+        pp, batch = blobs.get(pp_key), blobs.get(batch_key)
+        board, records = unpack(blobs.get(board_key)), unpack(blobs.get(records_key))
+        try:
+            evmlr.verify_mixes(pp, board, records)
+        except evmlr.EvmlrError as e:
+            return _failed(e.status.name, f"the earlier mix records do not verify against the board: {e}")
+        if not records and evmlr.first_batch(pp, board) != batch:
+            return _failed("BAD_INPUT", "the input batch is not the board's first batch")
         out = evmlr.mix(
-            pp,
-            keys.keypair(bytes.fromhex(election_id_hex)),
-            blobs.get(batch_key),
-            blobs.get(prev_key) if prev_key else None,
+            pp, keys.keypair(bytes.fromhex(election_id_hex)), batch, records[-1] if records else None
         )
         info = evmlr.mix_info(pp, out.record)
     except evmlr.EvmlrError as e:
@@ -230,22 +248,33 @@ class MixService:
             executor.shutdown(wait=True, cancel_futures=True)
 
     def submit(
-        self, election_id: bytes, pp: bytes, batch: bytes, prev_record: bytes | None
+        self, election_id: bytes, pp: bytes, batch: bytes, board: bytes, records: bytes
     ) -> tuple[Job, bool]:
-        """Returns the job for these inputs, and whether this call created (or restarted) it."""
+        """Returns the job for these inputs, and whether this call created (or restarted) it.
+
+        ``board`` and ``records`` are packed (:mod:`voting_common.blobs`): every
+        ballot on the board, in board order, and the mix records of servers
+        0..j-1 (none for server 0).
+        """
         try:
             info = evmlr.params_info(pp)
         except evmlr.EvmlrError as e:
             raise BadInput(f"the public parameters do not decode: {e}") from e
         if info.election_id != election_id:
             raise BadInput("the public parameters are for another election")
+        try:
+            n_records = len(unpack(records))
+            unpack(board)
+        except PackError as e:
+            raise BadInput(f"the board or the records are not packed lists: {e}") from e
+        if n_records >= info.k:
+            raise BadInput(f"{n_records} earlier mix records, for {info.k} servers")
         if not self.keys.has(election_id):
             raise NoKey(election_id.hex())
 
         eid = election_id.hex()
-        pp_key, batch_key = digest(pp), digest(batch)
-        prev_key = digest(prev_record) if prev_record is not None else None
-        job_id = job_id_for(election_id, pp_key, batch_key, prev_key)
+        pp_key, batch_key, board_key, records_key = digest(pp), digest(batch), digest(board), digest(records)
+        job_id = job_id_for(election_id, pp_key, batch_key, board_key, records_key)
 
         with self._lock:
             record = self.store.election(eid)
@@ -256,15 +285,13 @@ class MixService:
             if job is not None and job.state is not JobState.FAILED:
                 return job, False
 
-            self.blobs.put(pp)
-            self.blobs.put(batch)
-            if prev_record is not None:
-                self.blobs.put(prev_record)
+            for data in (pp, batch, board, records):
+                self.blobs.put(data)
             job = Job(
                 job_id=job_id,
                 election_id=eid,
                 state=JobState.PENDING,
-                inputs={"pp": pp_key, "batch": batch_key, "prev_record": prev_key},
+                inputs={"pp": pp_key, "batch": batch_key, "board": board_key, "records": records_key},
             )
             self.store.save(job)
             record["pending"] = job_id
@@ -277,7 +304,8 @@ class MixService:
                 eid,
                 pp_key,
                 batch_key,
-                prev_key,
+                board_key,
+                records_key,
             )
         future.add_done_callback(partial(self._finish, job_id))
         return job, True

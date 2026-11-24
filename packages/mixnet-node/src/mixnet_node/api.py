@@ -5,7 +5,7 @@ Keys
     ``GET  /elections/{election_id}/key``   its public key
 
 Mixing (asynchronous: submit, poll, download)
-    ``POST /elections/{election_id}/mix-jobs``   multipart: ``pp``, ``batch``, ``prev_record``
+    ``POST /elections/{election_id}/mix-jobs``   multipart: ``pp``, ``batch``, ``board``, ``records``
     ``GET  /mix-jobs/{job_id}``                  state, rejections, error
     ``GET  /mix-jobs/{job_id}/batch``            output batch, for the next server
     ``GET  /mix-jobs/{job_id}/record``           mix record, to publish
@@ -118,21 +118,26 @@ async def submit_mix(
     response: Response,
     pp: Annotated[UploadFile, File(description="public parameters")],
     batch: Annotated[UploadFile, File(description="input batch")],
+    board: Annotated[UploadFile, File(description="every ballot on the board, in order, packed")],
     service: Service,
-    prev_record: Annotated[
-        UploadFile | None, File(description="server j-1's mix record; omit for j = 0")
+    records: Annotated[
+        UploadFile | None, File(description="the mix records of servers 0..j-1, packed; omit for j = 0")
     ] = None,
 ) -> JobOut:
     """Queues this node's mix of ``batch``. 202 when queued, 200 when the same job exists.
 
-    409 if the election was already mixed (or is being mixed) with other inputs.
+    Before mixing, the job checks the earlier records against the board, and
+    as server 0 that ``batch`` is the board's first batch; it fails otherwise.
+    ``board`` and ``records`` are lists of byte strings, each item its length
+    (4 bytes, big endian) then its bytes. 409 if the election was already
+    mixed (or is being mixed) with other inputs.
     """
     # Batches are large (about 100 KB per ballot); evmlr needs them in memory anyway.
-    pp_bytes, batch_bytes = await pp.read(), await batch.read()
-    prev_bytes = await prev_record.read() if prev_record is not None else None
+    pp_bytes, batch_bytes, board_bytes = await pp.read(), await batch.read(), await board.read()
+    records_bytes = await records.read() if records is not None else b""
     try:
         job, created = await run_in_threadpool(
-            service.submit, bytes.fromhex(election_id), pp_bytes, batch_bytes, prev_bytes
+            service.submit, bytes.fromhex(election_id), pp_bytes, batch_bytes, board_bytes, records_bytes
         )
     except BadInput as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None

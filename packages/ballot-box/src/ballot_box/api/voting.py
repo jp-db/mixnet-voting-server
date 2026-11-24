@@ -21,8 +21,8 @@ For the logged-in voter:
     ``POST /{id}/join``      join the roll of an election open to their login method
     ``POST /{id}/ballots``   cast: multipart, one part ``q<i>`` per question answered
 
-Voter ids travel as decimal strings, as evmlr's 64-bit ids would need in
-JavaScript; the ballot box keeps them below 2**31 (the WebAssembly limit).
+Voter ids are 64-bit and travel as decimal strings: JavaScript numbers lose
+precision above 2**53.
 """
 
 from __future__ import annotations

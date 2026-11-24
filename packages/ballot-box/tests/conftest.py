@@ -62,6 +62,18 @@ def node_apps(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Te
         client.__exit__(None, None, None)
 
 
+class CorruptingClient(MixnetClient):
+    """A node whose mix records come back with a flipped bit, as a dishonest node's would."""
+
+    def job_output(self, job, which: str) -> bytes:
+        data = super().job_output(job, which)
+        if which != "record":
+            return data
+        bad = bytearray(data)
+        bad[len(bad) // 2] ^= 1
+        return bytes(bad)
+
+
 class InProcessConnector:
     """Hands out the in-process node clients, authenticated with the unsealed stored token."""
 
@@ -70,6 +82,8 @@ class InProcessConnector:
         self.node_apps = node_apps
         self.down: set[str] = set()
         """Names of nodes that behave as unreachable."""
+        self.corrupt: set[str] = set()
+        """Names of nodes whose mix records arrive corrupted."""
 
     def __call__(self, node: MixnetNode) -> MixnetClient:
         if node.name in self.down:
@@ -77,7 +91,7 @@ class InProcessConnector:
         http = self.node_apps[node.url]
         token = self.sealer.unseal(node.token_sealed, node.name.encode()).decode()
         http.headers["Authorization"] = f"Bearer {token}"
-        return MixnetClient(http, node.name)
+        return (CorruptingClient if node.name in self.corrupt else MixnetClient)(http, node.name)
 
 
 class SyncQueue:

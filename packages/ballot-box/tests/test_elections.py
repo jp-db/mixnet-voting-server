@@ -254,7 +254,7 @@ def test_casting_rules(api, queue, services):
         with pytest.raises(ops.Invalid, match="does not verify"):
             ops.cast_ballot(s, services.blobs, election, q1, alice, alices)  # the other question
         tampered = bytearray(alices)
-        tampered[100] ^= 1  # in the part check_ballot covers; see test_inner_layer_tampering
+        tampered[100] ^= 1  # any byte: see test_a_tampered_ballot_is_refused_when_cast
         with pytest.raises(ops.Invalid, match="does not verify"):
             ops.cast_ballot(s, services.blobs, election, q0, alice, bytes(tampered))
         receipt = ops.cast_ballot(s, services.blobs, election, q0, alice, alices).blob_key
@@ -278,52 +278,63 @@ def test_voter_ids_are_random_and_registration_idempotent(api):
     ).json()
     assert again[0]["voter_id"] == roll[0]["voter_id"]
     assert len({v["voter_id"] for v in roll}) == 3
-    assert all(0 < int(v["voter_id"]) < 2**31 for v in roll)
+    assert all(0 < int(v["voter_id"]) < 2**63 for v in roll)
 
 
-def test_inner_layer_tampering_is_caught_only_by_the_mix(api, queue, services):
-    """evmlr gap: ``check_ballot`` covers only the start of a ballot.
-
-    A ballot changed further in still goes on the board; the mix server whose
-    layer was changed rejects it, the rejection is in its step's info, and it
-    does not count. Integrity holds, but the voter is not told at cast time.
-    """
+@pytest.mark.parametrize("where", [100, 0.5, -1])
+def test_a_tampered_ballot_is_refused_when_cast(api, queue, services, where):
+    """``check_ballot`` covers every byte of a ballot, inner layers included."""
     e = frozen_and_open(api, queue, questions=(PRESIDENT,))
-    for voter, choice in enumerate([0, 1, 2]):
-        cast(services, e, voter, 0, encode(PRESIDENT, (choice,)))
     with services.db.begin() as s:
         election = s.get_one(Election, uuid.UUID(e["id"]))
-        voter = next(v for v in election.voters if v.external_id == "voter3")
+        voter = election.voters[0]
         question = election.questions[0]
         ballot = bytearray(evmlr.cast(services.blobs.get(question.params_key), voter.voter_id, [1, 0, 0]))
-        ballot[len(ballot) // 2] ^= 1
-        ops.cast_ballot(s, services.blobs, election, question, voter, bytes(ballot))  # accepted
+        ballot[int(len(ballot) * where) if isinstance(where, float) else where] ^= 1
+        with pytest.raises(ops.Invalid, match="does not verify"):
+            ops.cast_ballot(s, services.blobs, election, question, voter, bytes(ballot))
+
+
+@pytest.mark.parametrize("choices", [[], [1]])
+def test_questions_with_no_or_one_ballot_are_counted(api, queue, services, choices):
+    e = frozen_and_open(api, queue, questions=(PRESIDENT,))
+    for voter, choice in enumerate(choices):
+        cast(services, e, voter, 0, encode(PRESIDENT, (choice,)))
     act(api, e, "close")
     act(api, e, "count")
     queue.drain()
-    tally = api.get(f"/api/admin/elections/{e['id']}").json()["questions"][0]["tally"]
-    assert tally["state"] == "done"
-    assert tally["result"]["counts"] == [1, 1, 1]
-    assert sum(len(s["info"]["rejections"]) for s in tally["steps"]) == 1
+    e = api.get(f"/api/admin/elections/{e['id']}").json()
+    assert e["state"] == "tallied", e["questions"][0]["tally"]
+    expected = [0, 0, 0]
+    for c in choices:
+        expected[c] += 1
+    assert e["questions"][0]["tally"]["result"]["counts"] == expected
 
 
 # --- counting failures --------------------------------------------------------------------------
 
 
-def test_a_failed_count_is_reported_and_can_be_retried(api, queue, services):
+def test_a_bad_mix_record_fails_the_count_at_once_and_can_be_retried(api, queue, services):
     e = frozen_and_open(api, queue, questions=(PRESIDENT,))
-    cast(services, e, 0, 0, encode(PRESIDENT, (0,)))  # one ballot: evmlr cannot mix it yet
+    for voter, choice in enumerate([0, 1, 1]):
+        cast(services, e, voter, 0, encode(PRESIDENT, (choice,)))
     act(api, e, "close")
     act(api, e, "count")
+    services.connect.corrupt.add("node-1")
     queue.drain()
     e = api.get(f"/api/admin/elections/{e['id']}").json()
     tally = e["questions"][0]["tally"]
     assert e["state"] == "mixing"
-    assert tally["state"] == "failed" and "TOO_FEW" in tally["error"]
+    assert tally["state"] == "failed" and "mix server 1 (node-1)'s record does not verify" in tally["error"]
+    assert [s["record_key"] is not None for s in tally["steps"]] == [True, False]  # node-2 never ran
+
+    services.connect.corrupt.clear()
     e = act(api, e, "retry-count")
     assert e["questions"][0]["tally"]["state"] == "pending"
     queue.drain()
-    assert api.get(f"/api/admin/elections/{e['id']}").json()["questions"][0]["tally"]["state"] == "failed"
+    e = api.get(f"/api/admin/elections/{e['id']}").json()
+    assert e["state"] == "tallied"
+    assert e["questions"][0]["tally"]["result"]["counts"] == [1, 2, 0]
 
 
 def test_count_survives_an_unreachable_node(api, queue, services):

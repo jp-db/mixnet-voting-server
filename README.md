@@ -134,6 +134,12 @@ runs. Once frozen, the opening can only be brought forward and the closing
 moved to any future time (extend or shorten); "open now" and "close now"
 still work.
 
+Counting sends each mixnet node its input batch with the board's ballots and
+the earlier mix records. The node checks that chain (`evmlr.verify_mixes`;
+server 0 also checks its batch is the board's) before it mixes, and the
+ballot box checks each record as it arrives, so a bad proof stops the count
+at that server. A question with no ballots, or one, is counted too.
+
 Voters use `/api/elections/{id}`: the public election, each question's
 parameters and bulletin board, ballot trackers, `me` and casting (one
 multipart request with a part per question, stored all or nothing). Results,

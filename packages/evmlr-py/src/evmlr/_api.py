@@ -50,7 +50,6 @@ class Status(enum.IntEnum):
     ARG = lib.EVMLR_ERR_ARG
     KEY = lib.EVMLR_ERR_KEY
     INVALID = lib.EVMLR_ERR_INVALID
-    TOO_FEW = lib.EVMLR_ERR_TOO_FEW
     SPACE = lib.EVMLR_ERR_SPACE
 
 
@@ -281,7 +280,10 @@ def mix(pp: bytes, keypair: bytes, batch: bytes, prev_record: bytes | None = Non
     """One server's step: decrypt its layer, drop invalid ciphertexts, shuffle, prove.
 
     ``prev_record`` is server j-1's mix record (``None`` for server 0); the
-    library checks that ``batch`` is what that record says was output.
+    library checks that ``batch`` is what that record says was output. That
+    is the hand-over only: call :func:`verify_mixes` first to check the
+    proofs of servers 0..j-1. A single ciphertext is mixed too (shuffled with
+    a copy of itself), though nothing can hide whose it is.
     """
     out_batch = ffi.new("evmlr_bytes *")
     out_record = ffi.new("evmlr_bytes *")
@@ -302,6 +304,27 @@ def mix(pp: bytes, keypair: bytes, batch: bytes, prev_record: bytes | None = Non
         )
     _check(status, "mix")
     return MixOutput(batch=_take(out_batch), record=_take(out_record))
+
+
+def verify_mixes(pp: bytes, ballots: Sequence[bytes], records: Sequence[bytes]) -> int:
+    """Checks the first ``len(records)`` mix records (server 0's first) against the board.
+
+    Everything :func:`verify` checks of those servers, without the rest of the
+    chain: server j runs it on records 0..j-1 before mixing, and the ballot
+    box after every step. ``ballots`` is every ballot on the board, in board
+    order. Returns how many ciphertexts the last record says were output (with
+    no records: the ballots that count). Raises :class:`EvmlrError`
+    (``Status.INVALID`` if a record does not verify, ``Status.ARG`` if there
+    are more records than servers).
+    """
+    lst, mixes = _ByteList(ballots), _ByteList(records)
+    n_out = ffi.new("uint32_t *")
+    with _LOCK:
+        status = lib.evmlr_verify_mixes(
+            n_out, _buf(pp), len(pp), lst.ptrs, lst.lens, lst.n, mixes.ptrs, mixes.lens, mixes.n
+        )
+    _check(status, "verify_mixes")
+    return n_out[0]
 
 
 def mix_info(pp: bytes, record: bytes) -> MixInfo:

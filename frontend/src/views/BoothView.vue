@@ -52,9 +52,11 @@ const rehearsal = ref<Rehearsal[]>([]);
 const chosen = reactive<Record<number, number[]>>({});
 const skipped = reactive<Record<number, boolean>>({});
 
-/** A voter id for simulated ballots: random, in evmlr's WebAssembly range, never on a roll. */
+/** A voter id for simulated ballots: random 63 bits, as the ballot box draws them (never on a roll). */
 function simulatedVoterId(): string {
-  return String(1 + Math.floor(Math.random() * (2 ** 31 - 2)));
+  const [hi, lo] = crypto.getRandomValues(new Uint32Array(2));
+  const id = ((BigInt(hi & 0x7fffffff) << 32n) | BigInt(lo)) || 1n;
+  return id.toString();
 }
 
 onMounted(async () => {
