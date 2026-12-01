@@ -29,12 +29,17 @@ deploy/                 Dockerfile and a development compose stack
 
 ## Development setup
 
-Requirements: GCC, FLINT >= 3.2 and GMP (e.g. `pacman -S flint` or
-`apt install libflint-dev` on Ubuntu 26.04), [uv](https://docs.astral.sh/uv/),
-Node.js, and [emsdk](https://emscripten.org/) for the WebAssembly build.
+Requirements: an x86-64 CPU with AVX2 and AES-NI, GCC, FLINT >= 3.2, GMP and
+MPFR (e.g. `pacman -S flint` or `apt install libflint-dev libmpfr-dev` on
+Ubuntu 26.04), CMake and unzip (to build LaZer and HEXL, evmlr's
+dependencies for the voters' proofs), [uv](https://docs.astral.sh/uv/),
+Node.js, and [emsdk](https://emscripten.org/) for the WebAssembly build. The
+booth's module is wasm64 with WebAssembly SIMD: Chrome 133, Firefox 134 or
+later. Casting takes a few seconds and about 1 GB of memory in the browser
+at two mix servers (2.6 GB at three).
 
 ```sh
-git submodule update --init
+git submodule update --init --recursive   # evmlr-shuffle, and its LaZer
 make sync            # builds evmlr-shuffle/libevmlr.so, then `uv sync`
 make test            # every Python test suite
 make migrate         # the ballot box's database (BALLOT_BOX_DATABASE_URL)
@@ -106,11 +111,16 @@ rights for scripts.
 An election has one or more questions, and each question is a separate
 election for evmlr: its own election id (a hash of the election, the
 question's position and its spec), its own key on every mix server, its own
-mix chain and tally. The manager picks the mix servers and their order; the
-default nodes are suggested. Answers are encoded into evmlr's vote
-polynomials by versioned encodings (`n_of_m/v1` for now) and counted by
-versioned methods; a decrypted vote that does not decode is left out of the
-result and listed with the reason. The booth's TypeScript encoder and the
+mix chain and tally. The manager picks the mix servers and their order (2 to
+4: evmlr's ballot proofs exist for no other number); the default nodes are
+suggested. A question has one answer to choose, or a blank vote where it
+allows one: each evmlr ballot proves that it encrypts one of the question's
+answers or a blank vote, and questions with more choices wait for evmlr to
+prove such votes. Answers are encoded into evmlr votes by versioned encodings
+(`candidate/v1`: the answer's index, or blank) and counted by versioned
+methods; a decrypted vote that does not decode (a blank vote where a choice is
+required, the one the proof allows) is left out of the result and listed with
+the reason. The booth's TypeScript encoder and the
 Python one are both checked against `test-vectors/encodings.json`
 (regenerate with `python -m ballot_box.questions.vectors` when adding cases).
 
@@ -147,7 +157,7 @@ transcripts and mix records become public when the manager publishes them.
 
 ## End-to-end tests
 
-`make e2e` starts a throwaway stack on this machine (three mixnet nodes, the
+`make e2e` starts a throwaway stack on this machine (two mixnet nodes, the
 ballot box, a Celery worker and the scheduler, Redis in Docker, the Vite dev server) and runs
 one election through it: `scripts/smoke_test.py` over HTTP, then, when the
 WebAssembly module is built and Chromium is installed,
@@ -157,7 +167,7 @@ it started. CI runs the same script.
 
 If gmplib.org is unreachable for `make wasm`, put
 `gmp-6.3.0.tar.xz` from a GNU mirror (`https://ftpmirror.gnu.org/gmp/`) in
-`evmlr-shuffle/wasm/deps/src/` first; CI does this and checks its SHA-256.
+`evmlr-shuffle/wasm/deps64/src/` first; CI does this and checks its SHA-256.
 
 ## Docker
 
