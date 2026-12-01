@@ -3,7 +3,8 @@ import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
 // The voting protocol's WebAssembly build lives in the submodule
-// (`make wasm` at the repository root builds evmlr-shuffle/wasm/build/).
+// (`make wasm` at the repository root builds evmlr-shuffle/wasm/build64/: wasm64
+// with WebAssembly SIMD, for Chrome 133, Firefox 134 and later).
 const evmlrWasmDir = fileURLToPath(new URL('../evmlr-shuffle/wasm', import.meta.url));
 
 export default defineConfig({

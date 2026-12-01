@@ -8,7 +8,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { api, type Cast, type ElectionState, type TestBallotResult } from '../api.ts';
 import { cast, checkBallot } from '../crypto/client.ts';
 import { message, when } from '../format.ts';
-import { encode, InvalidAnswer } from '../questions/encodings.ts';
+import { BLANK, encode, InvalidAnswer } from '../questions/encodings.ts';
 import type { QuestionSpec } from '../questions/spec.ts';
 
 const props = defineProps<{ id: string; simulate?: boolean }>();
@@ -30,7 +30,7 @@ interface BoothElection {
 /** One question's outcome in a simulation. */
 interface Rehearsal {
   index: number;
-  coefficients: number[];
+  vote: number;
   ballotBytes?: number;
   encryptMs?: number;
   /** Voter id the browser's evmlr check read back from the ballot. */
@@ -171,7 +171,7 @@ async function rehearse() {
   if (!election.value || !id) return;
   step.value = 'casting';
   error.value = '';
-  const out: Rehearsal[] = answered.value.map((q) => ({ index: q.index, coefficients: encode(q.spec, chosen[q.index]) }));
+  const out: Rehearsal[] = answered.value.map((q) => ({ index: q.index, vote: encode(q.spec, chosen[q.index]) }));
   try {
     if (withCrypto.value) {
       const ballots = new Map<number, Uint8Array<ArrayBuffer>>();
@@ -181,7 +181,7 @@ async function rehearse() {
         progress.value = `Encrypting the answer to “${q.spec.title}” with evmlr (${n + 1} of ${out.length})…`;
         const pp = await api.params(props.id, q.index);
         const started = performance.now();
-        const { ballot, tracker } = await cast(pp, id, r.coefficients);
+        const { ballot, tracker } = await cast(pp, id, r.vote);
         r.encryptMs = Math.round(performance.now() - started);
         r.ballotBytes = ballot.length;
         progress.value = `Checking the ballot for “${q.spec.title}” in the browser…`;
@@ -219,9 +219,9 @@ function again() {
   step.value = 'choose';
 }
 
-/** The coefficients that carry the answer (the rest of the 512 are 0). */
+/** The encoded vote: the chosen answer's index, or BLANK (-1). */
 function shown(r: Rehearsal): string {
-  return `[${r.coefficients.join(', ')}]`;
+  return r.vote === BLANK ? `${r.vote} (blank)` : String(r.vote);
 }
 </script>
 
@@ -312,8 +312,8 @@ function shown(r: Rehearsal): string {
           </table>
         </div>
         <p class="muted">
-          The encoded vote is the first coefficients of the polynomial evmlr encrypts (1 for each chosen answer);
-          the other coefficients up to 512 are 0.
+          The encoded vote is the chosen answer's number, from 0, or -1 for a blank vote; evmlr encrypts it as
+          X<sup>n</sup> (or 0), and the ballot proves it is one of the answers or blank.
           <template v-if="withCrypto">These ballots were discarded: the board has not changed.</template>
         </p>
         <div class="row"><button class="primary" @click="again">Simulate again</button></div>

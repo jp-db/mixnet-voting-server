@@ -5,7 +5,7 @@ import { loadEvmlr } from '@evmlr/evmlr.mjs';
 import { sha256Hex } from './hash.ts';
 
 export type WorkerRequest =
-  | { id: number; op: 'cast'; pp: Uint8Array; voterId: string; vote: number[] }
+  | { id: number; op: 'cast'; pp: Uint8Array; voterId: string; vote: number }
   | { id: number; op: 'check'; pp: Uint8Array; ballot: Uint8Array }
   | { id: number; op: 'verify'; pp: Uint8Array; ballots: Uint8Array[]; transcript: Uint8Array }
   | { id: number; op: 'info' };
@@ -13,8 +13,8 @@ export type WorkerRequest =
 export type WorkerResponse =
   | { id: number; ok: true; op: 'cast'; ballot: Uint8Array<ArrayBuffer>; tracker: string }
   | { id: number; ok: true; op: 'check'; voterId: string }
-  | { id: number; ok: true; op: 'verify'; votes: Uint16Array[] }
-  | { id: number; ok: true; op: 'info'; voteLen: number; modulus: number }
+  | { id: number; ok: true; op: 'verify'; votes: number[] }
+  | { id: number; ok: true; op: 'info'; maxCandidates: number }
   | { id: number; ok: false; error: string };
 
 const evmlrReady = loadEvmlr();
@@ -38,7 +38,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const response: WorkerResponse = { id: msg.id, ok: true, op: 'verify', votes };
       self.postMessage(response);
     } else {
-      const response: WorkerResponse = { id: msg.id, ok: true, op: 'info', voteLen: evmlr.voteLen, modulus: evmlr.modulus };
+      const response: WorkerResponse = { id: msg.id, ok: true, op: 'info', maxCandidates: evmlr.maxCandidates };
       self.postMessage(response);
     }
   } catch (err) {

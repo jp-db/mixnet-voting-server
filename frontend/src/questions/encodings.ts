@@ -1,4 +1,4 @@
-// Answers to evmlr vote coefficients and back, as in ballot_box.questions.encodings.
+// Answers to evmlr votes and back, as in ballot_box.questions.encodings.
 //
 // The booth encodes with this; the verifier decodes the counted votes to
 // recompute the result. The ballot box does the same in Python, so the two
@@ -17,39 +17,43 @@ export class Malformed extends Error {
   }
 }
 
+/** evmlr's blank vote. */
+export const BLANK = -1;
+
 interface Encoding {
-  encode(spec: QuestionSpec, answer: Answer): number[];
-  decode(spec: QuestionSpec, vote: ArrayLike<number>, voteLen: number): Answer;
+  encode(spec: QuestionSpec, answer: Answer): number;
+  decode(spec: QuestionSpec, vote: number): Answer;
 }
 
-/** Coefficient i is 1 if answer i is chosen, else 0; the rest are 0. */
-const nOfMV1: Encoding = {
+/**
+ * The vote is the chosen answer's index, or BLANK for none: what an evmlr
+ * ballot proves, a candidate of the election (its answers) or a blank vote.
+ * A blank vote where a choice is required is the one malformed vote a ballot
+ * can still carry.
+ */
+const candidateV1: Encoding = {
   encode(spec, answer) {
-    const chosen = new Set(answer);
-    if (chosen.size !== answer.length) throw new InvalidAnswer('an answer is chosen twice');
-    for (const i of chosen) {
+    if (new Set(answer).size !== answer.length) throw new InvalidAnswer('an answer is chosen twice');
+    for (const i of answer) {
       if (!Number.isInteger(i) || i < 0 || i >= spec.answers.length) throw new InvalidAnswer('no such answer');
     }
-    if (chosen.size < spec.min_choices || chosen.size > spec.max_choices) {
+    if (answer.length < spec.min_choices || answer.length > spec.max_choices) {
       throw new InvalidAnswer(`choose between ${spec.min_choices} and ${spec.max_choices} answers`);
     }
-    return spec.answers.map((_, i) => (chosen.has(i) ? 1 : 0));
+    return answer.length ? answer[0] : BLANK;
   },
 
-  decode(spec, vote, voteLen) {
-    if (vote.length !== voteLen) throw new Malformed('wrong_length');
-    const m = spec.answers.length;
-    for (let i = 0; i < m; i++) if (vote[i] !== 0 && vote[i] !== 1) throw new Malformed('coefficient_not_0_or_1');
-    for (let i = m; i < vote.length; i++) if (vote[i] !== 0) throw new Malformed('nonzero_padding');
-    const answer: Answer = [];
-    for (let i = 0; i < m; i++) if (vote[i]) answer.push(i);
-    if (answer.length > spec.max_choices) throw new Malformed('too_many_choices');
-    if (answer.length < spec.min_choices) throw new Malformed('too_few_choices');
-    return answer;
+  decode(spec, vote) {
+    if (vote === BLANK) {
+      if (spec.min_choices > 0) throw new Malformed('too_few_choices');
+      return [];
+    }
+    if (!Number.isInteger(vote) || vote < 0 || vote >= spec.answers.length) throw new Malformed('no_such_answer');
+    return [vote];
   },
 };
 
-const ENCODINGS: Record<string, Encoding> = { 'n_of_m/v1': nOfMV1 };
+const ENCODINGS: Record<string, Encoding> = { 'candidate/v1': candidateV1 };
 
 function encodingOf(spec: QuestionSpec): Encoding {
   const encoding = ENCODINGS[spec.encoding];
@@ -57,12 +61,12 @@ function encodingOf(spec: QuestionSpec): Encoding {
   return encoding;
 }
 
-/** The coefficients to pass to evmlr's cast. Throws InvalidAnswer for an answer the question does not allow. */
-export function encode(spec: QuestionSpec, answer: Answer): number[] {
+/** The vote to pass to evmlr's cast. Throws InvalidAnswer for an answer the question does not allow. */
+export function encode(spec: QuestionSpec, answer: Answer): number {
   return encodingOf(spec).encode(spec, answer);
 }
 
 /** Throws Malformed if the vote is not an encoded answer to the question. */
-export function decode(spec: QuestionSpec, vote: ArrayLike<number>, voteLen: number): Answer {
-  return encodingOf(spec).decode(spec, vote, voteLen);
+export function decode(spec: QuestionSpec, vote: number): Answer {
+  return encodingOf(spec).decode(spec, vote);
 }

@@ -22,11 +22,8 @@ onMounted(async () => {
 });
 
 const REASONS: Record<string, string> = {
-  too_many_choices: 'more choices than allowed',
-  too_few_choices: 'fewer choices than required',
-  coefficient_not_0_or_1: 'not a valid selection',
-  nonzero_padding: 'outside the list of answers',
-  wrong_length: 'wrong length',
+  too_few_choices: 'blank where a choice is required',
+  no_such_answer: 'outside the list of answers',
 };
 
 function pct(n: number, total: number) {
@@ -73,12 +70,10 @@ async function check(r: QuestionResult) {
         <details>
           <summary>Mixing</summary>
           <table>
-            <tr><th>Server</th><th>In</th><th>Out</th><th>Rejected</th></tr>
+            <tr><th>Server</th><th>Ballots mixed</th></tr>
             <tr v-for="s in r.mix_steps" :key="s.position">
               <td>{{ s.position }}: {{ election.mix_servers[s.position]?.node }}</td>
-              <td>{{ s.info?.n_in }}</td>
-              <td>{{ s.info?.n_out }}</td>
-              <td>{{ s.info?.rejections.map((x) => x.reason).join(', ') || 'none' }}</td>
+              <td>{{ s.info?.n }}</td>
             </tr>
           </table>
         </details>

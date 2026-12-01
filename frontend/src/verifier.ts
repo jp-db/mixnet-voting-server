@@ -3,7 +3,7 @@
 // verification, then decode and recount the votes and compare with what the
 // ballot box published.
 import { api, type BoardEntry, type QuestionResult } from './api.ts';
-import { info, verify } from './crypto/client.ts';
+import { verify } from './crypto/client.ts';
 import { sha256Hex } from './crypto/hash.ts';
 import { mapLimit } from './format.ts';
 import type { QuestionSpec } from './questions/spec.ts';
@@ -55,7 +55,7 @@ export async function verifyQuestion(
   }
 
   onProgress('Checking every proof of shuffle against the board…');
-  let votes: Uint16Array[];
+  let votes: number[];
   try {
     votes = await verify(pp, ballots, transcript);
   } catch (e) {
@@ -63,8 +63,7 @@ export async function verifyQuestion(
   }
 
   onProgress('Recounting…');
-  const { voteLen } = await info();
-  const mine = tally(spec, votes, voteLen);
+  const mine = tally(spec, votes);
   if (JSON.stringify(mine.result) !== JSON.stringify(published.result)) {
     problems.push('recounting the verified votes gives another result than the published one');
   }

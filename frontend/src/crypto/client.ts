@@ -35,8 +35,8 @@ function call(request: DistributiveOmit<WorkerRequest, 'id'>): Promise<WorkerRes
   });
 }
 
-/** Encrypts and proves a vote (coefficients from questions/encodings.ts) for the voter id from /me. */
-export async function cast(pp: Uint8Array, voterId: string, vote: number[]) {
+/** Encrypts and proves a vote (from questions/encodings.ts: a candidate, or BLANK) for the voter id from /me. */
+export async function cast(pp: Uint8Array, voterId: string, vote: number) {
   const r = await call({ op: 'cast', pp, voterId, vote });
   if (r.op !== 'cast') throw new Error('unexpected worker reply');
   return { ballot: r.ballot, tracker: r.tracker };
@@ -49,7 +49,7 @@ export async function checkBallot(pp: Uint8Array, ballot: Uint8Array) {
   return r.voterId;
 }
 
-/** The public verification of a count. Resolves to the votes; rejects if the count does not verify. */
+/** The public verification of a count. Resolves to the votes (candidates, or BLANK); rejects if the count does not verify. */
 export async function verify(pp: Uint8Array, ballots: Uint8Array[], transcript: Uint8Array) {
   const r = await call({ op: 'verify', pp, ballots, transcript });
   if (r.op !== 'verify') throw new Error('unexpected worker reply');
@@ -59,5 +59,5 @@ export async function verify(pp: Uint8Array, ballots: Uint8Array[], transcript: 
 export async function info() {
   const r = await call({ op: 'info' });
   if (r.op !== 'info') throw new Error('unexpected worker reply');
-  return { voteLen: r.voteLen, modulus: r.modulus };
+  return { maxCandidates: r.maxCandidates };
 }

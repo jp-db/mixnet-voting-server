@@ -295,7 +295,7 @@ function act(a: (typeof ACTIONS)[number]) {
             <td class="mono">{{ k.fingerprint }}</td>
             <td v-if="q.tally">
               <template v-if="q.tally.steps[k.position]?.record_key">
-                {{ q.tally.steps[k.position].info?.n_in }} → {{ q.tally.steps[k.position].info?.n_out }}
+                {{ q.tally.steps[k.position].info?.n }} mixed
               </template>
               <span v-else-if="q.tally.steps[k.position]" class="muted">mixing…</span>
               <span v-else class="muted">waiting</span>

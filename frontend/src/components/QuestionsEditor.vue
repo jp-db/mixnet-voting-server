@@ -48,8 +48,7 @@ function addAnswer(i: number) {
 
 function removeAnswer(q: QuestionInput, j: number) {
   q.answers = q.answers.filter((_, k) => k !== j);
-  if (q.max_choices > Math.max(q.answers.length, 1)) q.max_choices = Math.max(q.answers.length, 1);
-  if (q.min_choices > q.max_choices) q.min_choices = q.max_choices;
+
 }
 
 function moveAnswer(q: QuestionInput, j: number, by: number) {
@@ -98,11 +97,11 @@ function moveAnswer(q: QuestionInput, j: number, by: number) {
         </div>
         <p v-if="problems[i]" class="warning">{{ problems[i] }}</p>
       </div>
-      <div class="row">
-        <label><span>At least</span><input v-model.number="q.min_choices" type="number" min="0" :max="q.max_choices" /></label>
-        <label><span>At most</span><input v-model.number="q.max_choices" type="number" min="1" :max="Math.max(q.answers.length, 1)" /></label>
-      </div>
-      <p class="muted">At least 0 allows a blank vote.</p>
+      <label class="choice">
+        <input type="checkbox" :checked="q.min_choices === 0" @change="q.min_choices = ($event.target as HTMLInputElement).checked ? 0 : 1" />
+        Allow a blank vote
+      </label>
+      <p class="muted">Voters choose one answer: each ballot proves it holds one answer, or a blank vote.</p>
     </fieldset>
     <button type="button" v-if="!disabled" @click="add">Add a question</button>
   </div>

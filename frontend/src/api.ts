@@ -153,9 +153,8 @@ export interface QuestionResult {
 }
 
 export interface MixInfo {
-  n_in: number;
-  n_out: number;
-  rejections: { index: number; reason: string }[];
+  /** How many ballots the server mixed: a server never drops one. */
+  n: number;
 }
 
 // Admin

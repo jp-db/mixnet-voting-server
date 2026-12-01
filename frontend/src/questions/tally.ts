@@ -24,18 +24,14 @@ function choiceCountV1(spec: QuestionSpec, answers: Answer[]): Omit<ChoiceCount,
 const METHODS: Record<string, typeof choiceCountV1> = { 'choice_count/v1': choiceCountV1 };
 
 /** The result of the valid votes, and the malformed ones left out (never an error). */
-export function tally(
-  spec: QuestionSpec,
-  votes: ArrayLike<number>[],
-  voteLen: number,
-): { result: ChoiceCount; discarded: Discarded[] } {
+export function tally(spec: QuestionSpec, votes: number[]): { result: ChoiceCount; discarded: Discarded[] } {
   const method = METHODS[spec.method];
   if (!method) throw new Error(`unknown counting method ${spec.method}`);
   const answers: Answer[] = [];
   const discarded: Discarded[] = [];
   votes.forEach((vote, index) => {
     try {
-      answers.push(decode(spec, vote, voteLen));
+      answers.push(decode(spec, vote));
     } catch (e) {
       if (!(e instanceof Malformed)) throw e;
       discarded.push({ index, reason: e.reason });
