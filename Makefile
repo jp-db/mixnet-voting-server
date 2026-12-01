@@ -4,7 +4,7 @@
 .PHONY: help lib wasm sync test lint e2e migrate dev-ballot-box dev-mixnet-node frontend frontend-build clean
 
 help:
-	@echo "lib              build evmlr-shuffle/libevmlr.so (needs FLINT >= 3.2)"
+	@echo "lib              build evmlr-shuffle/libevmlr.so (needs FLINT >= 3.2, MPFR, cmake, unzip)"
 	@echo "wasm             build the WebAssembly module for the frontend (needs emsdk)"
 	@echo "sync             lib + uv sync (installs every Python package into .venv)"
 	@echo "test             run the Python and frontend test suites"
@@ -16,11 +16,14 @@ help:
 	@echo "frontend         install and run the frontend dev server"
 	@echo "frontend-build   build the frontend into frontend/dist (needs make wasm)"
 
+# evmlr needs its LaZer submodule (the voters' proofs): git submodule update --init --recursive
 lib:
 	$(MAKE) -C evmlr-shuffle shared
 
+# wasm64: GMP, MPFR, FLINT, HEXL and LaZer for WebAssembly are built once
+# into evmlr-shuffle/wasm/deps64 (a few minutes), then the library module.
 wasm:
-	cd evmlr-shuffle && { [ -d wasm/deps ] || wasm/build-deps.sh; } && $(MAKE) -f Makefile.wasm
+	cd evmlr-shuffle && { [ -f wasm/deps64/prefix/lib/liblazer.a ] || wasm/build-deps.sh; } && $(MAKE) -f Makefile.wasm lib
 
 sync: lib
 	uv sync

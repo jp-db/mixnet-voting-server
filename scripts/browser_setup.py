@@ -23,7 +23,7 @@ acct = next(a for a in admin.get("/api/admin/accounts").json() if a["identity"] 
 admin.patch(f"/api/admin/accounts/{acct['id']}", json={"can_manage": True})
 qs = [
     {"title": "Chair", "answers": ["Ana", "Bruno", "Carla"], "min_choices": 1, "max_choices": 1},
-    {"title": "Board", "answers": ["Dora", "Ezra", "Fran", "Gil"], "min_choices": 0, "max_choices": 2},
+    {"title": "Board", "answers": ["Dora", "Ezra", "Fran", "Gil"], "min_choices": 0, "max_choices": 1},
 ]
 # Created without questions; they come later, as in the admin pages.
 e = m.post("/api/admin/elections", json={"title": "Browser election"}).json()

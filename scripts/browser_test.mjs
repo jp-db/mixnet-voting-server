@@ -137,7 +137,9 @@ if (process.argv[4] !== 'after-vote') {
   await page.click('button', 'Review');
   await page.click('button', 'Check and encode');
   await page.waitText('The answers are valid');
-  if (!(await page.evaluate(`document.body.innerText.includes('[0, 1, 0]')`))) throw new Error('wrong encoding shown');
+  // Salad is the second answer: the encoded vote is its index, 1.
+  const shownVote = await page.evaluate(`document.querySelector('td.mono')?.textContent.trim()`);
+  if (shownVote !== '1') throw new Error(`wrong encoding shown: ${shownVote}`);
   step('manager made a draft in the UI (answers one by one, roll as CSV) and simulated the booth before freezing');
   await page.click('a', 'Back to the election');
   await page.click('button', 'Clone');
@@ -159,7 +161,7 @@ if (process.argv[4] !== 'after-vote') {
 
 // Voters, each in a fresh browser context
 const plans = [
-  { user: 'voter0', chair: 'Bruno', board: ['Dora', 'Gil'] },
+  { user: 'voter0', chair: 'Bruno', board: ['Gil'] },
   { user: 'voter1', chair: 'Bruno', skipBoard: true },
   { user: 'voter2', chair: 'Ana', board: [] },
 ];
@@ -208,7 +210,7 @@ for (const plan of process.argv[4] === 'after-vote' ? [] : plans) {
   await page.shot('4-admin-counted');
   await page.click('button', 'Publish the results');
   await page.waitText('Results published');
-  step('manager closed, counted (Celery, 3 mixnet nodes) and published from the admin page');
+  step('manager closed, counted (Celery, 2 mixnet nodes) and published from the admin page');
 }
 
 // Anyone: results and in-browser verification

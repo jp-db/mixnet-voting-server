@@ -61,7 +61,7 @@ ok(admin.patch(f"/api/admin/accounts/{acct['id']}", json={"can_manage": True}))
 
 questions = [
     {"title": "Chair", "answers": ["Ana", "Bruno", "Carla"], "min_choices": 1, "max_choices": 1},
-    {"title": "Board", "answers": ["D", "E", "F", "G"], "min_choices": 0, "max_choices": 2},
+    {"title": "Board", "answers": ["D", "E", "F", "G"], "min_choices": 0, "max_choices": 1},
 ]
 e = ok(manager.post("/api/admin/elections", json={"title": "Smoke election", "questions": questions}), 201)
 eid = e["id"]
@@ -76,19 +76,20 @@ e, dt = wait(eid, "frozen")
 print(f"keygen via Celery: {dt:.1f}s, keys {[len(q['keys']) for q in e['questions']]}")
 ok(manager.post(f"/api/admin/elections/{eid}/open"))
 
+# A vote is an answer's index, or evmlr.BLANK.
 ballots = {
-    "voter0": {0: [1, 0, 0], 1: [1, 1]},
-    "voter1": {0: [0, 1, 0], 1: []},
-    "voter2": {0: [0, 1, 0], 1: [0, 0, 0, 1]},
-    "voter3": {0: [1, 1, 0]},
-}  # voter3 malformed
+    "voter0": {0: 0, 1: 0},
+    "voter1": {0: 1, 1: evmlr.BLANK},
+    "voter2": {0: 1, 1: 3},
+    "voter3": {0: evmlr.BLANK},
+}  # voter3 malformed: blank where the chair needs a choice
 for user, answers in ballots.items():
     c = browser(user)
     me = ok(c.get(f"/api/elections/{eid}/me"))
     files = {}
-    for i, coeffs in answers.items():
+    for i, vote in answers.items():
         pp = c.get(f"/api/elections/{eid}/questions/{i}/params").content
-        files[f"q{i}"] = (f"q{i}", evmlr.cast(pp, int(me["voter_id"]), coeffs))
+        files[f"q{i}"] = (f"q{i}", evmlr.cast(pp, int(me["voter_id"]), vote))
     receipts = ok(c.post(f"/api/elections/{eid}/ballots", files=files), 201)
     assert all(
         r["tracker"] == hashlib.sha256(files[f"q{r['question_index']}"][1]).hexdigest() for r in receipts
@@ -98,7 +99,7 @@ print("cast 7 ballots through the proxy")
 ok(manager.post(f"/api/admin/elections/{eid}/close"))
 ok(manager.post(f"/api/admin/elections/{eid}/count"))
 e, dt = wait(eid, "tallied")
-print(f"count via Celery (2 questions x 3 nodes): {dt:.1f}s")
+print(f"count via Celery (2 questions x 2 nodes): {dt:.1f}s")
 ok(manager.post(f"/api/admin/elections/{eid}/publish"))
 
 web = httpx.Client(base_url=BASE)
@@ -115,5 +116,5 @@ for r in res:
     )
     print(f"   public verification OK: {len(votes)} votes from {len(board)} ballots")
 assert res[0]["result"]["counts"] == [1, 2, 0] and res[0]["result"]["discarded"] == 1
-assert res[1]["result"]["counts"] == [1, 1, 0, 1] and res[1]["result"]["blank"] == 1
+assert res[1]["result"]["counts"] == [1, 0, 0, 1] and res[1]["result"]["blank"] == 1
 print("SMOKE OK")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test against a throwaway stack: three mixnet nodes, the ballot
+# End-to-end test against a throwaway stack: two mixnet nodes, the ballot
 # box, a Celery worker and the scheduler (beat), Redis and the Vite dev server, all on this machine.
 # Runs scripts/smoke_test.py (HTTP only), then scripts/browser_test.mjs
 # (headless Chromium through the real pages) when the WebAssembly module is
@@ -54,7 +54,7 @@ if [ -z "${E2E_REDIS_URL:-}" ]; then
 fi
 
 nodes="["
-for j in 0 1 2; do
+for j in 0 1; do
   token=$(secret)
   start "node$j" env MIXNET_NODE_NODE_NAME="mixnet-node-$j" MIXNET_NODE_API_TOKEN="$token" \
     MIXNET_NODE_KEY_ENCRYPTION_KEY="$(kek)" MIXNET_NODE_DATA_DIR="$WORK/node$j" \
@@ -78,7 +78,7 @@ start worker uv run --no-sync celery -A ballot_box.worker worker --loglevel=info
 start beat uv run --no-sync celery -A ballot_box.worker beat --loglevel=info --schedule "$WORK/beat-schedule"
 start vite bash -c "cd frontend && exec npx vite --port 5173 --strictPort"
 
-for j in 0 1 2; do wait_http "http://127.0.0.1:811$j/health" "mixnet node $j"; done
+for j in 0 1; do wait_http "http://127.0.0.1:811$j/health" "mixnet node $j"; done
 wait_http http://127.0.0.1:8000/health "the ballot box"
 wait_http http://localhost:5173/ "vite"
 for _ in $(seq 60); do grep -q "ready" "$WORK/worker.log" && break; sleep 0.5; done
@@ -88,7 +88,7 @@ uv run --no-sync python scripts/smoke_test.py http://localhost:5173
 
 browser=${E2E_BROWSER:-auto}
 if [ "$browser" = auto ]; then
-  if [ -f evmlr-shuffle/wasm/build/evmlr.wasm ] && command -v "${CHROMIUM:-chromium}" >/dev/null; then
+  if [ -f evmlr-shuffle/wasm/build64/evmlr.wasm ] && command -v "${CHROMIUM:-chromium}" >/dev/null; then
     browser=1
   else
     browser=0
