@@ -12,7 +12,7 @@ keys = [evmlr.keygen() for _ in range(3)]  # publish .public_key, keep .keypair
 
 # Election authority: public keys in, public parameters out
 election_id = hashlib.sha256(b"Board election 2026").digest()
-pp = evmlr.params(election_id, [k.public_key for k in keys])
+pp = evmlr.params(election_id, [k.public_key for k in keys], candidates=4)
 
 # Ballot box, for each ballot received from a browser
 voter_id = evmlr.check_ballot(pp, ballot)  # raises EvmlrError if invalid
@@ -25,8 +25,7 @@ for j, k in enumerate(keys):
     batch, records = out.batch, records + [out.record]
 
 # Anyone
-votes = evmlr.verify(pp, board, evmlr.transcript(pp, records))
-candidates = [v[0] for v in votes]
+votes = evmlr.verify(pp, board, evmlr.transcript(pp, records))  # 0..3, or evmlr.BLANK
 ```
 
 ## Design

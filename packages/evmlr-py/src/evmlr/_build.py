@@ -38,6 +38,7 @@ USE_RPATH = os.environ.get("EVMLR_RPATH", "1") != "0"
 # that drift from the C library fail the build instead of misbehaving at run time.
 CDEF = """
 #define EVMLR_ELECTION_ID_BYTES 32
+#define EVMLR_BLANK ...
 
 typedef enum {
     EVMLR_OK = 0,
@@ -53,7 +54,8 @@ typedef enum {
     EVMLR_ERR_ARG = 10,
     EVMLR_ERR_KEY = 11,
     EVMLR_ERR_INVALID = 12,
-    EVMLR_ERR_SPACE = 14
+    EVMLR_ERR_SPACE = 14,
+    EVMLR_ERR_UNSUPPORTED = 15
 } evmlr_status;
 
 typedef struct {
@@ -64,17 +66,16 @@ typedef struct {
 void evmlr_bytes_free(evmlr_bytes *b);
 const char *evmlr_strerror(int status);
 
-uint32_t evmlr_modulus(void);
-uint32_t evmlr_vote_len(void);
+uint32_t evmlr_max_candidates(void);
+int evmlr_servers_supported(uint32_t k);
 
 int evmlr_keygen(evmlr_bytes *pk, evmlr_bytes *keypair);
 
-int evmlr_params(evmlr_bytes *pp, const uint8_t *election_id, uint32_t k,
+int evmlr_params(evmlr_bytes *pp, const uint8_t *election_id, uint32_t k, uint32_t ncand,
                  const uint8_t *const *pks, const size_t *pk_lens);
-int evmlr_params_info(const uint8_t *pp, size_t pp_len, uint32_t *k, uint8_t *election_id);
+int evmlr_params_info(const uint8_t *pp, size_t pp_len, uint32_t *k, uint32_t *ncand, uint8_t *election_id);
 
-int evmlr_cast(evmlr_bytes *ballot, const uint8_t *pp, size_t pp_len, int64_t voter_id,
-               const uint16_t *vote, size_t vote_len);
+int evmlr_cast(evmlr_bytes *ballot, const uint8_t *pp, size_t pp_len, int64_t voter_id, int32_t candidate);
 int evmlr_check_ballot(const uint8_t *pp, size_t pp_len, const uint8_t *ballot, size_t ballot_len,
                        int64_t *voter_id);
 
@@ -84,8 +85,7 @@ int evmlr_mix(evmlr_bytes *out_batch, evmlr_bytes *mix, const uint8_t *pp, size_
               const uint8_t *keypair, size_t keypair_len, const uint8_t *in_batch, size_t in_len,
               const uint8_t *prev_mix, size_t prev_len);
 int evmlr_mix_info(const uint8_t *pp, size_t pp_len, const uint8_t *mix, size_t mix_len,
-                   uint32_t *server, uint32_t *n_in, uint32_t *n_out, uint32_t *n_rejected,
-                   uint32_t *rejected, uint8_t *reasons, size_t cap);
+                   uint32_t *server, uint32_t *n);
 
 int evmlr_verify_mixes(uint32_t *n_out, const uint8_t *pp, size_t pp_len,
                        const uint8_t *const *ballots, const size_t *ballot_lens, size_t n,
@@ -93,10 +93,10 @@ int evmlr_verify_mixes(uint32_t *n_out, const uint8_t *pp, size_t pp_len,
 
 int evmlr_transcript(evmlr_bytes *transcript, const uint8_t *pp, size_t pp_len,
                      const uint8_t *const *mixes, const size_t *mix_lens, size_t k);
-int evmlr_verify(uint16_t *votes, size_t cap, size_t *n_votes, const uint8_t *pp, size_t pp_len,
+int evmlr_verify(int32_t *votes, size_t cap, size_t *n_votes, const uint8_t *pp, size_t pp_len,
                  const uint8_t *const *ballots, const size_t *ballot_lens, size_t n,
                  const uint8_t *transcript, size_t transcript_len);
-int evmlr_results(uint16_t *votes, size_t cap, size_t *n_votes, const uint8_t *pp, size_t pp_len,
+int evmlr_results(int32_t *votes, size_t cap, size_t *n_votes, const uint8_t *pp, size_t pp_len,
                   const uint8_t *batch, size_t batch_len);
 """
 

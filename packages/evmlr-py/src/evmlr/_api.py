@@ -22,16 +22,19 @@ from dataclasses import dataclass, field
 from ._evmlr_cffi import ffi, lib
 
 ELECTION_ID_BYTES: int = lib.EVMLR_ELECTION_ID_BYTES
-MODULUS: int = lib.evmlr_modulus()
-VOTE_LEN: int = lib.evmlr_vote_len()
+MAX_CANDIDATES: int = lib.evmlr_max_candidates()
+"""The most candidates an election can have."""
+BLANK: int = lib.EVMLR_BLANK
+"""A blank vote (-1)."""
 
 _INT64_MIN, _INT64_MAX = -(2**63), 2**63 - 1
 
 _LOCK = threading.Lock()
 
-Vote = tuple[int, ...]
-"""A decrypted vote: ``VOTE_LEN`` coefficients mod ``MODULUS``. Most
-encodings use only ``vote[0]``, for instance as a candidate number."""
+Vote = int
+"""A vote: a candidate number, ``0`` to ``candidates - 1``, or :data:`BLANK`.
+Each ballot proves its vote is one of these, so a verified count holds no
+other value."""
 
 
 class Status(enum.IntEnum):
@@ -51,15 +54,8 @@ class Status(enum.IntEnum):
     KEY = lib.EVMLR_ERR_KEY
     INVALID = lib.EVMLR_ERR_INVALID
     SPACE = lib.EVMLR_ERR_SPACE
-
-
-class RejectReason(enum.IntEnum):
-    """Why a mixing server dropped a ciphertext."""
-
-    HPKE = 1
-    """The ML-PKE half of its proof of encryption fails."""
-    OTSE = 2
-    """The OTSE half fails against the decryption (not publicly checkable yet)."""
+    UNSUPPORTED = lib.EVMLR_ERR_UNSUPPORTED
+    """No voter's proof for this many servers in this build (LaZer: 2 to 4)."""
 
 
 class EvmlrError(Exception):
@@ -89,6 +85,8 @@ class ServerKeys:
 class ParamsInfo:
     k: int
     """Number of mixing servers."""
+    candidates: int
+    """Number of candidates: a vote is ``0`` to ``candidates - 1``, or :data:`BLANK`."""
     election_id: bytes
 
 
@@ -97,22 +95,14 @@ class MixOutput:
     batch: bytes
     """Input for the next server; for the last server, the votes (see :func:`results`)."""
     record: bytes
-    """The mix record to publish: rejections, shuffle statement and proof."""
-
-
-@dataclass(frozen=True)
-class Rejection:
-    index: int
-    """Index into the server's input batch."""
-    reason: RejectReason
+    """The mix record to publish: the outputs, with one proof of shuffle and decryption."""
 
 
 @dataclass(frozen=True)
 class MixInfo:
     server: int
-    n_in: int
-    n_out: int
-    rejections: tuple[Rejection, ...]
+    n: int
+    """How many ciphertexts the server took in and passed on: a server never drops one."""
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +153,12 @@ def _voter_id(voter_id: int) -> int:
 
 
 def _votes_out(votes: object, n: int) -> list[Vote]:
-    return [tuple(votes[i * VOTE_LEN : (i + 1) * VOTE_LEN]) for i in range(n)]
+    return [int(votes[i]) for i in range(n)]
+
+
+def servers_supported(k: int) -> bool:
+    """Whether this build can make and check ballots for ``k`` servers (LaZer: 2 to 4)."""
+    return 0 <= k < 2**32 and bool(lib.evmlr_servers_supported(k))
 
 
 # ---------------------------------------------------------------------------
@@ -181,31 +176,37 @@ def keygen() -> ServerKeys:
     return ServerKeys(public_key=_take(pk), keypair=_take(kp))
 
 
-def params(election_id: bytes, public_keys: Sequence[bytes]) -> bytes:
+def params(election_id: bytes, public_keys: Sequence[bytes], candidates: int) -> bytes:
     """Public parameters for an election, from the servers' public keys in mixing order.
 
     ``election_id`` (32 bytes, e.g. a hash of the election's description) is
     bound into every ballot: ballots of one election do not verify in another.
+    A vote is one of ``candidates`` (1 to :data:`MAX_CANDIDATES`) or blank.
+    Raises :class:`EvmlrError` with ``Status.UNSUPPORTED`` for a number of
+    servers the voter's proof has no parameters for (see :func:`servers_supported`).
     """
     eid = _election_id(election_id)
     if not public_keys:
         raise ValueError("at least one public key is required")
+    if not 1 <= candidates <= MAX_CANDIDATES:
+        raise ValueError(f"an election has 1 to {MAX_CANDIDATES} candidates")
     pks = _ByteList(public_keys)
     out = ffi.new("evmlr_bytes *")
     with _LOCK:
-        status = lib.evmlr_params(out, _buf(eid), pks.n, pks.ptrs, pks.lens)
+        status = lib.evmlr_params(out, _buf(eid), pks.n, candidates, pks.ptrs, pks.lens)
     _check(status, "params")
     return _take(out)
 
 
 def params_info(pp: bytes) -> ParamsInfo:
-    """Reads the number of servers and the election id out of public parameters."""
+    """Reads the number of servers and of candidates, and the election id, out of public parameters."""
     k = ffi.new("uint32_t *")
+    ncand = ffi.new("uint32_t *")
     eid = ffi.new("uint8_t[]", ELECTION_ID_BYTES)
     with _LOCK:
-        status = lib.evmlr_params_info(_buf(pp), len(pp), k, eid)
+        status = lib.evmlr_params_info(_buf(pp), len(pp), k, ncand, eid)
     _check(status, "params_info")
-    return ParamsInfo(k=k[0], election_id=bytes(ffi.buffer(eid, ELECTION_ID_BYTES)))
+    return ParamsInfo(k=k[0], candidates=ncand[0], election_id=bytes(ffi.buffer(eid, ELECTION_ID_BYTES)))
 
 
 # ---------------------------------------------------------------------------
@@ -213,22 +214,21 @@ def params_info(pp: bytes) -> ParamsInfo:
 # ---------------------------------------------------------------------------
 
 
-def cast(pp: bytes, voter_id: int, vote: Sequence[int]) -> bytes:
-    """Encrypts and proves a vote for ``voter_id``.
+def cast(pp: bytes, voter_id: int, candidate: Vote) -> bytes:
+    """Encrypts a vote for ``candidate`` (or :data:`BLANK`) for ``voter_id``, with its proof.
 
     Voters normally cast in the browser through the WebAssembly build; this is
-    for tests, tooling and load generation. ``vote`` holds at most ``VOTE_LEN``
-    coefficients, each in ``[0, MODULUS)``; shorter votes are zero-padded.
+    for tests, tooling and load generation. It takes seconds and about a
+    gigabyte of memory at two servers (2.5 GB at three). Raises
+    :class:`EvmlrError` with ``Status.ARG`` for a candidate the election does
+    not have.
     """
     vid = _voter_id(voter_id)
-    if len(vote) > VOTE_LEN:
-        raise ValueError(f"a vote has at most {VOTE_LEN} coefficients")
-    if any(not 0 <= c < MODULUS for c in vote):
-        raise ValueError(f"vote coefficients must be in [0, {MODULUS})")
-    coeffs = ffi.new("uint16_t[]", list(vote) or [0])
+    if not BLANK <= candidate < MAX_CANDIDATES:
+        raise ValueError(f"a vote is a candidate number from 0, or BLANK ({BLANK})")
     out = ffi.new("evmlr_bytes *")
     with _LOCK:
-        status = lib.evmlr_cast(out, _buf(pp), len(pp), vid, coeffs, len(vote))
+        status = lib.evmlr_cast(out, _buf(pp), len(pp), vid, candidate)
     _check(status, "cast")
     return _take(out)
 
@@ -237,9 +237,11 @@ def check_ballot(pp: bytes, ballot: bytes) -> int:
     """What the ballot box runs before accepting a ballot. Returns its voter id.
 
     Raises :class:`EvmlrError` if the ballot does not decode for this election
-    or its public proof fails (``Status.INVALID``, e.g. a ballot copied under
-    another voter id). The caller must still check that the returned voter id
-    is the authenticated voter's.
+    or its proof fails (``Status.INVALID``, e.g. a ballot copied under another
+    voter id). The proof covers the whole ballot: one that passes decrypts, at
+    every server, to a vote for one of the candidates or a blank one. The
+    caller must still check that the returned voter id is the authenticated
+    voter's.
     """
     vid = ffi.new("int64_t *")
     with _LOCK:
@@ -266,7 +268,8 @@ def first_batch(pp: bytes, ballots: Sequence[bytes]) -> bytes:
     """Server 0's input: the last valid ballot of each voter, in board order.
 
     ``ballots`` must be every ballot on the board in cast order: the revote
-    policy is applied here, not by the caller.
+    policy is applied here, not by the caller. Checks every ballot's proof
+    again, at the cost of :func:`check_ballot` per ballot.
     """
     lst = _ByteList(ballots)
     out = ffi.new("evmlr_bytes *")
@@ -277,7 +280,7 @@ def first_batch(pp: bytes, ballots: Sequence[bytes]) -> bytes:
 
 
 def mix(pp: bytes, keypair: bytes, batch: bytes, prev_record: bytes | None = None) -> MixOutput:
-    """One server's step: decrypt its layer, drop invalid ciphertexts, shuffle, prove.
+    """One server's step: decrypt its layer, shuffle, and prove both.
 
     ``prev_record`` is server j-1's mix record (``None`` for server 0); the
     library checks that ``batch`` is what that record says was output. That
@@ -328,25 +331,12 @@ def verify_mixes(pp: bytes, ballots: Sequence[bytes], records: Sequence[bytes]) 
 
 
 def mix_info(pp: bytes, record: bytes) -> MixInfo:
-    """What a mix record says: the server, its counts and its rejections."""
-    server, n_in, n_out, n_rej = (ffi.new("uint32_t *") for _ in range(4))
-    cap = 0
-    rejected = reasons = ffi.NULL
-    while True:
-        with _LOCK:
-            status = lib.evmlr_mix_info(
-                _buf(pp), len(pp), _buf(record), len(record),
-                server, n_in, n_out, n_rej, rejected, reasons, cap,
-            )  # fmt: skip
-        if status == lib.EVMLR_ERR_SPACE and cap < n_rej[0]:
-            cap = n_rej[0]
-            rejected = ffi.new("uint32_t[]", cap)
-            reasons = ffi.new("uint8_t[]", cap)
-            continue
-        _check(status, "mix_info")
-        break
-    rejections = tuple(Rejection(index=rejected[i], reason=RejectReason(reasons[i])) for i in range(n_rej[0]))
-    return MixInfo(server=server[0], n_in=n_in[0], n_out=n_out[0], rejections=rejections)
+    """What a mix record says: which server made it, and how many ciphertexts it mixed."""
+    server, n = ffi.new("uint32_t *"), ffi.new("uint32_t *")
+    with _LOCK:
+        status = lib.evmlr_mix_info(_buf(pp), len(pp), _buf(record), len(record), server, n)
+    _check(status, "mix_info")
+    return MixInfo(server=server[0], n=n[0])
 
 
 # ---------------------------------------------------------------------------
@@ -367,13 +357,14 @@ def transcript(pp: bytes, records: Sequence[bytes]) -> bytes:
 def verify(pp: bytes, ballots: Sequence[bytes], transcript_bytes: bytes) -> list[Vote]:
     """Checks a count from public data and returns the votes.
 
-    ``ballots`` is every ballot on the board, in board order. Raises
-    :class:`EvmlrError` with ``Status.INVALID`` if the count does not verify.
+    ``ballots`` is every ballot on the board, in board order. The votes are
+    candidate numbers or :data:`BLANK`. Raises :class:`EvmlrError` with
+    ``Status.INVALID`` if the count does not verify.
     """
     lst = _ByteList(ballots)
     # The revote policy never yields more votes than ballots, so one call suffices.
     cap = max(lst.n, 1)
-    votes = ffi.new("uint16_t[]", cap * VOTE_LEN)
+    votes = ffi.new("int32_t[]", cap)
     n_votes = ffi.new("size_t *")
     with _LOCK:
         status = lib.evmlr_verify(
@@ -393,7 +384,7 @@ def results(pp: bytes, final_batch: bytes) -> list[Vote]:
         status = lib.evmlr_results(ffi.NULL, 0, n_votes, pp_buf, len(pp), batch_buf, len(final_batch))
         if status == lib.EVMLR_ERR_SPACE:
             cap = n_votes[0]
-            votes = ffi.new("uint16_t[]", cap * VOTE_LEN)
+            votes = ffi.new("int32_t[]", cap)
             status = lib.evmlr_results(votes, cap, n_votes, pp_buf, len(pp), batch_buf, len(final_batch))
         else:
             votes = ffi.NULL
