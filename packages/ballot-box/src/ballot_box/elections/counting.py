@@ -138,11 +138,7 @@ def _mix_step(s: Session, svc: Services, t: Tally, q: Question, pp: bytes, serve
         return _fail(t, f"mix server {j} ({server.node.name})'s record does not verify: {e.status.name}")
     step.output_batch_key = svc.blobs.put(batch)
     step.record_key = svc.blobs.put(record)
-    step.info = {
-        "n_in": info.n_in,
-        "n_out": info.n_out,
-        "rejections": [{"index": r.index, "reason": r.reason.name} for r in info.rejections],
-    }
+    step.info = {"n": info.n}
     return Step.CONTINUE
 
 

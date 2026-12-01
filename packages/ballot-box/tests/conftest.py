@@ -1,4 +1,4 @@
-"""A ballot box wired to three real mixnet nodes, in process.
+"""A ballot box wired to two real mixnet nodes (and a spare), in process.
 
 The nodes are the mixnet-node FastAPI app behind ``TestClient``; the ballot
 box reaches them through a connector that unseals each node's stored token,
@@ -36,7 +36,9 @@ from voting_common.blobstore import FilesystemBlobStore
 
 ADMIN_TOKEN = "a" * 40
 SECRET_KEY = "s" * 40
-NODE_NAMES = ["node-0", "node-1", "node-2"]
+NODE_NAMES = ["node-0", "node-1"]
+"""The default mix chain. Two servers, the fewest evmlr's ballot proofs support:
+each cast and ballot check costs about a quarter of what it does at three."""
 
 
 def node_token(name: str) -> str:
@@ -45,7 +47,7 @@ def node_token(name: str) -> str:
 
 @pytest.fixture(scope="session")
 def node_apps(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, TestClient]]:
-    """URL -> the node's client, lifespan running. Four nodes: three defaults and a spare."""
+    """URL -> the node's client, lifespan running. Three nodes: two defaults and a spare."""
     clients = {}
     for name in [*NODE_NAMES, "spare"]:
         settings = NodeSettings(

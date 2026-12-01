@@ -18,7 +18,7 @@ class Discarded:
     reason: str
 
 
-def tally(spec: QuestionSpec, votes: Sequence[Sequence[int]]) -> tuple[dict[str, Any], list[Discarded]]:
+def tally(spec: QuestionSpec, votes: Sequence[int]) -> tuple[dict[str, Any], list[Discarded]]:
     """The result of the valid votes, and the malformed ones left out.
 
     A malformed vote never stops the count: it is discarded and reported.

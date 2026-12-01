@@ -4,44 +4,46 @@ from pydantic import ValidationError
 import evmlr
 from ballot_box.questions import ENCODINGS, QuestionSpec, tally
 
-SPEC = QuestionSpec(title="Q", answers=["a", "b", "c", "d"], min_choices=1, max_choices=2)
-ENC = ENCODINGS["n_of_m/v1"]
+SPEC = QuestionSpec(title="Q", answers=["a", "b", "c", "d"], min_choices=1)
+BLANK_OK = QuestionSpec(title="Q", answers=["a", "b", "c", "d"], min_choices=0)
+ENC = ENCODINGS["candidate/v1"]
 
 
-def padded(coeffs: list[int]) -> list[int]:
-    return coeffs + [0] * (evmlr.VOTE_LEN - len(coeffs))
-
-
-@pytest.mark.parametrize("answer", [(0,), (3,), (1, 2), (0, 3)])
+@pytest.mark.parametrize("answer", [(0,), (3,)])
 def test_round_trip(answer):
-    assert ENC.decode(SPEC, padded(ENC.encode(SPEC, answer))) == answer
+    assert ENC.encode(SPEC, answer) == answer[0]
+    assert ENC.decode(SPEC, ENC.encode(SPEC, answer)) == answer
 
 
-@pytest.mark.parametrize("answer", [(), (0, 1, 2), (4,), (1, 1)])
+def test_blank_round_trip_where_allowed():
+    assert ENC.encode(BLANK_OK, ()) == evmlr.BLANK
+    assert ENC.decode(BLANK_OK, evmlr.BLANK) == ()
+
+
+@pytest.mark.parametrize("answer", [(), (0, 1), (4,), (1, 1), (-1,)])
 def test_encode_refuses_invalid_answers(answer):
     with pytest.raises(ValueError):
         ENC.encode(SPEC, answer)
 
 
 @pytest.mark.parametrize(
-    ("coeffs", "reason"),
+    ("vote", "reason"),
     [
-        ([2], "coefficient_not_0_or_1"),
-        ([evmlr.MODULUS - 1], "coefficient_not_0_or_1"),
-        ([0, 0, 0, 0, 1], "nonzero_padding"),
-        ([1, 1, 1], "too_many_choices"),
-        ([], "too_few_choices"),
+        (evmlr.BLANK, "too_few_choices"),  # a ballot can prove a blank vote where one is required
+        (4, "no_such_answer"),
+        (-2, "no_such_answer"),
     ],
 )
-def test_malformed_votes(coeffs, reason):
-    result, discarded = tally(SPEC, [padded(coeffs), padded([1])])
+def test_malformed_votes(vote, reason):
+    result, discarded = tally(SPEC, [vote, 0])
     assert [(d.index, d.reason) for d in discarded] == [(0, reason)]
     assert result == {"counts": [1, 0, 0, 0], "blank": 0, "valid": 1, "discarded": 1}
 
 
-def test_wrong_length_is_malformed():
-    _, discarded = tally(SPEC, [[1]])
-    assert discarded[0].reason == "wrong_length"
+def test_blank_votes_are_counted_where_allowed():
+    result, discarded = tally(BLANK_OK, [evmlr.BLANK, 2, evmlr.BLANK])
+    assert not discarded
+    assert result == {"counts": [0, 0, 1, 0], "blank": 2, "valid": 3, "discarded": 0}
 
 
 @pytest.mark.parametrize(
@@ -50,10 +52,10 @@ def test_wrong_length_is_malformed():
         {"answers": []},
         {"answers": ["a", "a"]},
         {"answers": ["a", " "]},
-        {"answers": ["a"], "max_choices": 2},
-        {"answers": ["a", "b"], "min_choices": 2, "max_choices": 1},
-        {"answers": [str(i) for i in range(evmlr.VOTE_LEN + 1)]},
-        {"answers": ["a"], "encoding": "n_of_m/v9"},
+        {"answers": ["a", "b"], "max_choices": 2},  # a ballot proves one choice
+        {"answers": ["a", "b"], "min_choices": 2},
+        {"answers": [str(i) for i in range(evmlr.MAX_CANDIDATES + 1)]},
+        {"answers": ["a"], "encoding": "n_of_m/v1"},
         {"answers": ["a"], "extra": 1},
     ],
 )

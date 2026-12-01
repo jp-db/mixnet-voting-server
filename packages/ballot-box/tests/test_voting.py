@@ -27,16 +27,16 @@ def opened(api, queue) -> dict:
     return act(api, e, "open")
 
 
-def booth(web: TestClient, e: dict, answers: dict[int, tuple[int, ...] | list[int]], raw: bool = False):
-    """What the booth does: fetch the parameters, encode, cast, send. ``raw`` sends coefficients as given."""
+def booth(web: TestClient, e: dict, answers: dict[int, tuple[int, ...] | int], raw: bool = False):
+    """What the booth does: fetch the parameters, encode, cast, send. ``raw`` sends the vote as given."""
     me = web.get(f"/api/elections/{e['id']}/me").json()
     election = web.get(f"/api/elections/{e['id']}").json()
     files = {}
     for index, answer in answers.items():
         spec = election["questions"][index]["spec"]
         pp = web.get(f"/api/elections/{e['id']}/questions/{index}/params").content
-        coefficients = list(answer) if raw else encode(spec, tuple(answer))
-        files[f"q{index}"] = (f"q{index}", evmlr.cast(pp, int(me["voter_id"]), coefficients))
+        vote = answer if raw else encode(spec, tuple(answer))
+        files[f"q{index}"] = (f"q{index}", evmlr.cast(pp, int(me["voter_id"]), vote))
     return web.post(f"/api/elections/{e['id']}/ballots", files=files)
 
 
@@ -55,7 +55,7 @@ def test_public_election_and_parameters(api, queue, web):
     e = opened(api, queue)
     pub = web.get(f"/api/elections/{e['id']}").json()
     assert pub["state"] == "open" and pub["voters"] == 4
-    assert [m["node"] for m in pub["mix_servers"]] == ["node-0", "node-1", "node-2"]
+    assert [m["node"] for m in pub["mix_servers"]] == ["node-0", "node-1"]
     for q, admin_q in zip(pub["questions"], e["questions"], strict=True):
         assert q["crypto_id"] == admin_q["crypto_id"]
         assert q["keys"] == admin_q["keys"]
@@ -86,7 +86,7 @@ def test_me(api, queue, web):
 def test_cast_revote_and_trackers(api, queue, web):
     e = opened(api, queue)
     login(web, "voter0")
-    r = booth(web, e, {0: (0,), 1: (1, 2)})
+    r = booth(web, e, {0: (0,), 1: (1,)})
     assert r.status_code == 201, r.text
     first = r.json()
     assert [c["question_index"] for c in first] == [0, 1]
@@ -141,10 +141,10 @@ def test_cast_refusals(api, queue, web):
     pp0 = web.get(f"/api/elections/{e['id']}/questions/0/params").content
     pp1 = web.get(f"/api/elections/{e['id']}/questions/1/params").content
     me = web.get(f"/api/elections/{e['id']}/me").json()
-    mine0 = evmlr.cast(pp0, int(me["voter_id"]), [1])
+    mine0 = evmlr.cast(pp0, int(me["voter_id"]), 1)
     roll = api.get(f"/api/admin/elections/{e['id']}/voters").json()
     other = int(next(v["voter_id"] for v in roll if v["external_id"] == "voter1"))
-    theirs1 = evmlr.cast(pp1, other, [1])
+    theirs1 = evmlr.cast(pp1, other, 1)
 
     # All or nothing: one good ballot and one made for someone else store neither.
     r = web.post(url, files={"q0": ("q0", mine0), "q1": ("q1", theirs1)})
@@ -185,12 +185,12 @@ def test_logout(api, queue, web):
 
 def test_results_are_hidden_until_published_then_verifiable(api, queue, web):
     e = opened(api, queue)
-    votes = {"voter0": {0: (0,), 1: (0, 1)}, "voter1": {0: (1,), 1: ()}, "voter2": {0: (1,), 1: (3,)}}
+    votes = {"voter0": {0: (0,), 1: (0,)}, "voter1": {0: (1,), 1: ()}, "voter2": {0: (1,), 1: (3,)}}
     for voter, answers in votes.items():
         login(web, voter)
         assert booth(web, e, answers).status_code == 201
     login(web, "voter3")
-    assert booth(web, e, {0: [0, 1, 1]}, raw=True).status_code == 201  # malformed: three choices
+    assert booth(web, e, {0: evmlr.BLANK}, raw=True).status_code == 201  # malformed: blank, a choice required
     act(api, e, "close")
     act(api, e, "count")
     queue.drain()
@@ -200,8 +200,8 @@ def test_results_are_hidden_until_published_then_verifiable(api, queue, web):
     act(api, e, "publish")
     results = web.get(f"/api/elections/{e['id']}/results").json()["questions"]
     assert results[0]["result"] == {"counts": [1, 2, 0], "blank": 0, "valid": 3, "discarded": 1}
-    assert results[1]["result"] == {"counts": [1, 1, 0, 1], "blank": 1, "valid": 3, "discarded": 0}
-    assert [d["reason"] for d in results[0]["discarded"]] == ["too_many_choices"]
+    assert results[1]["result"] == {"counts": [1, 0, 0, 1], "blank": 1, "valid": 3, "discarded": 0}
+    assert [d["reason"] for d in results[0]["discarded"]] == ["too_few_choices"]
 
     # Anyone can redo the count's verification with what the API publishes.
     base = f"/api/elections/{e['id']}/questions/0"
@@ -211,8 +211,8 @@ def test_results_are_hidden_until_published_then_verifiable(api, queue, web):
     transcript = web.get(f"{base}/transcript").content
     assert hashlib.sha256(transcript).hexdigest() == results[0]["transcript_key"]
     verified = evmlr.verify(pp, ballots, transcript)
-    assert sorted(v[:3] for v in verified) == sorted([(1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 1)])
-    records = [web.get(f"{base}/mix-records/{j}").content for j in range(3)]
+    assert sorted(verified) == sorted([0, 1, 1, evmlr.BLANK])
+    records = [web.get(f"{base}/mix-records/{j}").content for j in range(2)]
     assert evmlr.transcript(pp, records) == transcript
 
 

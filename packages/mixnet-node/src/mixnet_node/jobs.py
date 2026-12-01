@@ -7,9 +7,10 @@ back.
 
 **The chain is checked before mixing.** The worker first runs
 ``evmlr.verify_mixes`` over the board and the earlier records, so this node
-refuses to extend a chain with a bad proof of shuffle, and as server 0 it
-checks that its input batch is the board's (``evmlr.first_batch``): the
-ballot box cannot drop or add ballots unnoticed by the first node.
+refuses to extend a chain with a bad proof of shuffle and decryption, and as
+server 0 it checks that its input batch is the board's
+(``evmlr.first_batch``, which checks every ballot's proof): the ballot box
+cannot drop or add ballots unnoticed by the first node.
 
 **One mix per election.** Once this node has mixed an input batch for an
 election, it refuses to mix a different one, and while one job is pending it
@@ -99,7 +100,7 @@ class Job:
     outputs: dict[str, str] | None = None
     """Blob keys of ``batch`` and ``record``, once done."""
     info: dict[str, Any] | None = None
-    """What the mix record says: server, n_in, n_out, rejections."""
+    """What the mix record says: server, and n, how many ciphertexts it mixed."""
     error: dict[str, str] | None = None
     """``status`` (an evmlr Status name, or INTERNAL) and ``message``, if failed."""
 
@@ -184,12 +185,16 @@ def run_mix(
     try:
         pp, batch = blobs.get(pp_key), blobs.get(batch_key)
         board, records = unpack(blobs.get(board_key)), unpack(blobs.get(records_key))
-        try:
-            evmlr.verify_mixes(pp, board, records)
-        except evmlr.EvmlrError as e:
-            return _failed(e.status.name, f"the earlier mix records do not verify against the board: {e}")
-        if not records and evmlr.first_batch(pp, board) != batch:
-            return _failed("BAD_INPUT", "the input batch is not the board's first batch")
+        # Both check every ballot's proof (a LaZer verification each), so
+        # server 0, with no records to check, only rebuilds the first batch.
+        if not records:
+            if evmlr.first_batch(pp, board) != batch:
+                return _failed("BAD_INPUT", "the input batch is not the board's first batch")
+        else:
+            try:
+                evmlr.verify_mixes(pp, board, records)
+            except evmlr.EvmlrError as e:
+                return _failed(e.status.name, f"the earlier mix records do not verify against the board: {e}")
         out = evmlr.mix(
             pp, keys.keypair(bytes.fromhex(election_id_hex)), batch, records[-1] if records else None
         )
@@ -201,12 +206,7 @@ def run_mix(
     return {
         "ok": True,
         "outputs": {"batch": blobs.put(out.batch), "record": blobs.put(out.record)},
-        "info": {
-            "server": info.server,
-            "n_in": info.n_in,
-            "n_out": info.n_out,
-            "rejections": [{"index": r.index, "reason": r.reason.name} for r in info.rejections],
-        },
+        "info": {"server": info.server, "n": info.n},
     }
 
 

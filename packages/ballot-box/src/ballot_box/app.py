@@ -42,7 +42,7 @@ def create_app(
 
     @app.get("/health", tags=["ops"])
     def health() -> dict[str, object]:
-        return {"status": "ok", "evmlr": {"modulus": evmlr.MODULUS, "vote_len": evmlr.VOTE_LEN}}
+        return {"status": "ok", "evmlr": {"max_candidates": evmlr.MAX_CANDIDATES}}
 
     app.add_middleware(
         SessionMiddleware,

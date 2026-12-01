@@ -389,6 +389,12 @@ def freeze(election: Election, now: datetime | None = None) -> None:
         raise Invalid("an election needs at least one question")
     if not election.mix_servers:
         raise Invalid("an election needs at least one mix server")
+    if not evmlr.servers_supported(len(election.mix_servers)):
+        supported = [k for k in range(1, 9) if evmlr.servers_supported(k)]
+        raise Invalid(
+            f"evmlr cannot run an election with {len(election.mix_servers)} mix servers: "
+            f"its ballots' proofs exist for {supported[0]} to {supported[-1]}"
+        )
     if voting_closed(election, now):
         raise Invalid("the closing time has passed: reschedule it first")
     if not election.voters and not election.open_to:

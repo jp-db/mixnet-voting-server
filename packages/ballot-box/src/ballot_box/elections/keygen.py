@@ -15,6 +15,7 @@ import evmlr
 
 from ..mixnet import MixnetError, NodeKey
 from ..models import Election, QuestionKey
+from ..questions import QuestionSpec
 from ..services import Services
 from .state import ElectionState
 
@@ -69,7 +70,9 @@ def run_keygen(svc: Services, election_id: uuid.UUID) -> bool:
                 QuestionKey(position=j, node_id=nodes[j], public_key=k.public_key, fingerprint=k.fingerprint)
                 for j, k in enumerate(row_keys)
             )
-            q.params_key = svc.blobs.put(evmlr.params(q.crypto_id, [k.public_key for k in row_keys]))
+            candidates = len(QuestionSpec.model_validate(q.spec).answers)
+            pp = evmlr.params(q.crypto_id, [k.public_key for k in row_keys], candidates)
+            q.params_key = svc.blobs.put(pp)
         election.state = ElectionState.FROZEN
         election.frozen_at = datetime.now(UTC)
         election.error = None

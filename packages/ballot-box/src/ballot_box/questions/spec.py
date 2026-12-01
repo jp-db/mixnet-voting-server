@@ -13,10 +13,13 @@ import evmlr
 
 
 class QuestionSpec(BaseModel):
-    """An n-out-of-m question: choose between ``min_choices`` and ``max_choices`` answers.
+    """A question with one answer to choose, or none if ``min_choices`` is 0.
 
-    Other kinds (ranked, STV, ...) will be further models, told apart by
-    ``kind``, once evmlr supports their votes.
+    It keeps the n-out-of-m shape (``min_choices``, ``max_choices``), but
+    ``max_choices`` must be 1: each evmlr ballot proves that it encrypts one
+    candidate or a blank vote, and nothing more yet. Other kinds (n-out-of-m,
+    ranked, STV, ...) will be further models, told apart by ``kind``, once
+    evmlr proves their votes.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -24,11 +27,12 @@ class QuestionSpec(BaseModel):
     kind: Literal["n_of_m"] = "n_of_m"
     title: str = Field(min_length=1, max_length=500)
     description: str = Field(default="", max_length=5000)
-    answers: list[str] = Field(min_length=1, max_length=evmlr.VOTE_LEN)
-    min_choices: int = Field(default=0, ge=0)
+    answers: list[str] = Field(min_length=1, max_length=evmlr.MAX_CANDIDATES)
+    min_choices: int = Field(default=0, ge=0, le=1)
     """0 allows a blank vote."""
-    max_choices: int = Field(default=1, ge=1)
-    encoding: Literal["n_of_m/v1"] = "n_of_m/v1"
+    max_choices: int = Field(default=1, ge=1, le=1)
+    """Always 1: a ballot proves one choice (see the class)."""
+    encoding: Literal["candidate/v1"] = "candidate/v1"
     method: Literal["choice_count/v1"] = "choice_count/v1"
 
     @model_validator(mode="after")

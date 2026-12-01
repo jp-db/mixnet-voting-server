@@ -283,4 +283,4 @@ class MixStep(Base):
     output_batch_key: Mapped[str | None] = mapped_column(String(64))
     record_key: Mapped[str | None] = mapped_column(String(64))
     info: Mapped[dict[str, Any] | None]
-    """What the mix record says: n_in, n_out, rejections."""
+    """What the mix record says: n, how many ballots the server mixed."""

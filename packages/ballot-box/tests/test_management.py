@@ -66,7 +66,7 @@ def test_a_draft_starts_without_questions_but_cannot_freeze_without_them(api):
     r = api.post("/api/admin/elections", json={"title": "Later"})
     assert r.status_code == 201, r.text
     e = r.json()
-    assert e["questions"] == [] and [m["node"] for m in e["mix_servers"]] == ["node-0", "node-1", "node-2"]
+    assert e["questions"] == [] and [m["node"] for m in e["mix_servers"]] == ["node-0", "node-1"]
     api.post(
         f"/api/admin/elections/{e['id']}/voters", json={"voters": [{"provider": "cas", "external_id": "a"}]}
     )

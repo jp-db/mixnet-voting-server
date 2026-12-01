@@ -10,4 +10,4 @@ def test_health(services, queue):
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["evmlr"]["modulus"] == 3109
+    assert response.json()["evmlr"]["max_candidates"] == 512

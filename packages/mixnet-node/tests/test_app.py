@@ -61,15 +61,18 @@ class Election:
         return self.eid.hex()
 
 
-def new_election(nodes: list[TestClient], label: str, votes: list[int] = [10, 20, 30]) -> Election:  # noqa: B006
+CANDIDATES = 8
+
+
+def new_election(nodes: list[TestClient], label: str, votes: list[int] = [1, 2, 3]) -> Election:  # noqa: B006
     eid = hashlib.sha256(label.encode()).digest()
     pks = []
     for node in nodes:
         r = node.post(f"/elections/{eid.hex()}/key")
         assert r.status_code == 201, r.text
         pks.append(base64.b64decode(r.json()["public_key"]))
-    pp = evmlr.params(eid, pks)
-    ballots = [evmlr.cast(pp, voter, [v]) for voter, v in enumerate(votes, start=1)]
+    pp = evmlr.params(eid, pks, CANDIDATES)
+    ballots = [evmlr.cast(pp, voter, v) for voter, v in enumerate(votes, start=1)]
     return Election(eid, pp, ballots)
 
 
@@ -193,7 +196,7 @@ def test_full_count_through_two_nodes(nodes):
     e = new_election(nodes, "full count")
     records, final = mix_through(nodes, e)
     votes = evmlr.verify(e.pp, e.ballots, evmlr.transcript(e.pp, records))
-    assert sorted(v[0] for v in votes) == [10, 20, 30]
+    assert sorted(votes) == [1, 2, 3]
     assert votes == evmlr.results(e.pp, final)
 
 
@@ -201,7 +204,7 @@ def test_job_reports_its_mix(nodes):
     e = new_election(nodes, "job info")
     batch = evmlr.first_batch(e.pp, e.ballots)
     job = wait(nodes[0], submit(nodes[0], e, batch).json()["job_id"])
-    assert job["info"] == {"server": 0, "n_in": 3, "n_out": 3, "rejections": []}
+    assert job["info"] == {"server": 0, "n": 3}
     assert job["inputs"]["batch"] == hashlib.sha256(batch).hexdigest()
     assert job["inputs"]["records"] == hashlib.sha256(b"").hexdigest()
     record = nodes[0].get(f"/mix-jobs/{job['job_id']}/record").content
@@ -246,7 +249,7 @@ def test_failed_jobs_do_not_lock_the_election(nodes):
 def test_a_single_ballot_is_mixed(nodes):
     e = new_election(nodes, "single", votes=[7])
     records, final = mix_through(nodes, e)
-    assert [v[0] for v in evmlr.verify(e.pp, e.ballots, evmlr.transcript(e.pp, records))] == [7]
+    assert evmlr.verify(e.pp, e.ballots, evmlr.transcript(e.pp, records)) == [7]
 
 
 def test_node_refuses_to_extend_a_bad_chain(nodes):
@@ -296,7 +299,7 @@ def test_parameters_of_another_election_are_refused(nodes):
 
 def test_no_key_for_the_election(nodes):
     eid = hashlib.sha256(b"never generated").digest()
-    pp = evmlr.params(eid, [evmlr.keygen().public_key, evmlr.keygen().public_key])
+    pp = evmlr.params(eid, [evmlr.keygen().public_key, evmlr.keygen().public_key], CANDIDATES)
     e = Election(eid, pp, [])
     r = submit(nodes[0], e, evmlr.first_batch(pp, []))
     assert r.status_code == 404
