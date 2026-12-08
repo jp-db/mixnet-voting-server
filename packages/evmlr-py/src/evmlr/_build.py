@@ -87,6 +87,9 @@ int evmlr_mix(evmlr_bytes *out_batch, evmlr_bytes *mix, const uint8_t *pp, size_
 int evmlr_mix_info(const uint8_t *pp, size_t pp_len, const uint8_t *mix, size_t mix_len,
                    uint32_t *server, uint32_t *n);
 
+int evmlr_verify_mixes_from(evmlr_bytes *out_batch, const uint8_t *pp, size_t pp_len,
+                            const uint8_t *first_batch, size_t first_len,
+                            const uint8_t *const *mixes, const size_t *mix_lens, size_t m);
 int evmlr_verify_mixes(uint32_t *n_out, const uint8_t *pp, size_t pp_len,
                        const uint8_t *const *ballots, const size_t *ballot_lens, size_t n,
                        const uint8_t *const *mixes, const size_t *mix_lens, size_t m);

@@ -262,6 +262,24 @@ def test_verify_mixes_refuses_a_bad_chain(election: Election):
         evmlr.verify_mixes(election.pp, election.ballots, [bytes(bad)])
 
 
+def test_verify_mixes_from_the_first_batch(election: Election):
+    first = evmlr.first_batch(election.pp, election.ballots)
+    assert evmlr.verify_mixes_from(election.pp, first, []) == first
+    final = evmlr.verify_mixes_from(election.pp, first, election.records)
+    assert evmlr.results(election.pp, final) == evmlr.verify(
+        election.pp, election.ballots, election.transcript
+    )
+    bad = bytearray(election.records[-1])
+    bad[len(bad) // 2] ^= 1
+    with pytest.raises(EvmlrError):
+        evmlr.verify_mixes_from(election.pp, first, [*election.records[:-1], bytes(bad)])
+    with pytest.raises(EvmlrError) as exc:  # other ballots
+        evmlr.verify_mixes_from(
+            election.pp, evmlr.first_batch(election.pp, election.ballots[1:]), election.records
+        )
+    assert exc.value.status == Status.INVALID
+
+
 # --- concurrency -------------------------------------------------------------
 
 

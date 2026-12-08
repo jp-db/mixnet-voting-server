@@ -14,6 +14,7 @@ voter               :func:`cast`               ballot (normally in the browser)
 ballot box          :func:`check_ballot`       voter id, or EvmlrError
 server 0            :func:`first_batch`        input batch from the board
 server j            :func:`verify_mixes`       records 0..j-1 hold, before mixing
+ballot box          :func:`verify_mixes_from`  records 0..j hold, as they arrive
 server j            :func:`mix`                next batch + mix record
 anyone              :func:`mix_info`           server and size of a mix record
 anyone              :func:`transcript`         the k records as one transcript
@@ -47,6 +48,7 @@ from ._api import (
     transcript,
     verify,
     verify_mixes,
+    verify_mixes_from,
 )
 
 __all__ = [
@@ -74,4 +76,5 @@ __all__ = [
     "transcript",
     "verify",
     "verify_mixes",
+    "verify_mixes_from",
 ]

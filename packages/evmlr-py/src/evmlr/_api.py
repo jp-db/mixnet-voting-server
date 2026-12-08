@@ -330,6 +330,25 @@ def verify_mixes(pp: bytes, ballots: Sequence[bytes], records: Sequence[bytes]) 
     return n_out[0]
 
 
+def verify_mixes_from(pp: bytes, first: bytes, records: Sequence[bytes]) -> bytes:
+    """:func:`verify_mixes` from the first batch, without checking the ballots again.
+
+    Only for a caller that made ``first`` itself, from the board, with
+    :func:`first_batch`; anyone else uses :func:`verify_mixes` or
+    :func:`verify`. Returns the batch the last record says was output (with
+    no records: ``first``). After the last server, :func:`results` reads the
+    votes from it.
+    """
+    mixes = _ByteList(records)
+    out = ffi.new("evmlr_bytes *")
+    with _LOCK:
+        status = lib.evmlr_verify_mixes_from(
+            out, _buf(pp), len(pp), _buf(first), len(first), mixes.ptrs, mixes.lens, mixes.n
+        )
+    _check(status, "verify_mixes_from")
+    return _take(out)
+
+
 def mix_info(pp: bytes, record: bytes) -> MixInfo:
     """What a mix record says: which server made it, and how many ciphertexts it mixed."""
     server, n = ffi.new("uint32_t *"), ffi.new("uint32_t *")

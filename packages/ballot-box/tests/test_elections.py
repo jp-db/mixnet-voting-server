@@ -346,6 +346,27 @@ def test_a_bad_mix_record_fails_the_count_at_once_and_can_be_retried(api, queue,
     assert e["questions"][0]["tally"]["result"]["counts"] == [1, 2, 0]
 
 
+def test_the_ballot_box_checks_the_ballots_once_per_count(api, queue, services, monkeypatch):
+    e = frozen_and_open(api, queue, questions=(PRESIDENT,))
+    for voter, choice in enumerate([0, 1]):
+        cast(services, e, voter, 0, encode(PRESIDENT, (choice,)))
+    calls = []
+
+    def count_calls(name):
+        real = getattr(evmlr, name)
+        monkeypatch.setattr(evmlr, name, lambda *args: calls.append(name) or real(*args))
+
+    for name in ("first_batch", "verify_mixes", "verify"):  # each checks every ballot
+        count_calls(name)
+    act(api, e, "close")
+    act(api, e, "count")
+    queue.drain()
+    e = api.get(f"/api/admin/elections/{e['id']}").json()
+    assert e["state"] == "tallied", e["questions"][0]["tally"]
+    # The nodes mix in worker processes of their own, so these are the ballot box's calls.
+    assert calls == ["first_batch"]
+
+
 def test_count_survives_an_unreachable_node(api, queue, services):
     e = frozen_and_open(api, queue, questions=(PRESIDENT,))
     for voter, choice in enumerate([0, 2, 2]):
