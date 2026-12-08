@@ -206,6 +206,10 @@ for (const plan of process.argv[4] === 'after-vote' ? [] : plans) {
   await login(page, 'manager1', `/admin/elections/${electionId}`);
   await page.click('button', 'Close voting');
   await page.click('button', 'Count');
+  // While the mix servers work, the page says so, and where each question's count is.
+  await page.waitText('Counting in progress', 30000);
+  await page.waitFor(`document.querySelectorAll('progress.count').length > 0`, 30000, 'count progress');
+  await page.shot('4-admin-counting');
   await page.waitFor(`document.body.innerText.split('Counted and verified').length === 3`, 90000, 'both questions counted');
   await page.shot('4-admin-counted');
   await page.click('button', 'Publish the results');

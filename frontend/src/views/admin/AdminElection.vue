@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router';
 import {
   api,
   type AdminElection,
+  type AdminQuestion,
   type LifecycleAction,
   type MixnetNode,
   type Provider,
@@ -206,6 +207,36 @@ const ACTIONS: { action: LifecycleAction; label: string; when: string[]; confirm
 
 const actions = computed(() => ACTIONS.filter((a) => election.value && a.when.includes(election.value.state)));
 
+/**
+ * Where a question's count is, from its tally: the ballot box first checks
+ * every ballot's proof and builds server 0's input, then each mix server in
+ * turn decrypts its layer, shuffles and proves both, then the ballot box
+ * verifies the whole count. `done` of `total` phases are finished.
+ */
+function countProgress(q: AdminQuestion): { label: string; done: number; total: number } | null {
+  const e = election.value;
+  const t = q.tally;
+  if (!e || !t || t.state !== 'pending') return null;
+  const k = e.mix_servers.length;
+  const total = k + 2;
+  if (!t.first_batch_key) {
+    return { label: "Checking every ballot's proof and preparing the first mix server's input", done: 0, total };
+  }
+  const mixed = t.steps.filter((s) => s.record_key).length;
+  if (mixed < k) {
+    const node = e.mix_servers[mixed]?.node ?? `server ${mixed}`;
+    return {
+      label: `Mix server ${mixed + 1} of ${k} (${node}) is decrypting its layer, shuffling and proving both`,
+      done: 1 + mixed,
+      total,
+    };
+  }
+  return { label: 'Verifying the whole count (every ballot and every mix server\'s proof)', done: k + 1, total };
+}
+
+const counting = computed(() => election.value?.state === 'mixing' && election.value.questions.some((q) => q.tally?.state === 'pending'));
+const countFailed = computed(() => election.value?.questions.some((q) => q.tally?.state === 'failed') ?? false);
+
 function act(a: (typeof ACTIONS)[number]) {
   if (a.confirm && !window.confirm(a.confirm)) return;
   return run(`${a.label}: done.`, async () => adopt(await api.admin.act(props.id, a.action)));
@@ -240,12 +271,29 @@ function act(a: (typeof ACTIONS)[number]) {
         ><template v-if="election.opens_at && election.closes_at">, </template
         ><template v-if="election.closes_at">closes {{ when(election.closes_at) }}</template>.
       </p>
-      <p v-if="election.state === 'keygen'" class="muted">The mix servers are generating their keys…</p>
+      <p v-if="election.state === 'keygen'" class="muted"><span class="spinner" aria-hidden="true"></span> The mix servers are generating their keys…</p>
+      <div v-if="counting" class="progress-note" role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <div>
+          <strong>Counting in progress.</strong>
+          The mix servers are mixing the ballots one after the other, and every step is verified; this takes a
+          few seconds per ballot. This page updates by itself: see <em>Keys and counting</em> below.
+        </div>
+      </div>
       <div class="row">
-        <button v-for="a in actions" :key="a.action + a.label" :class="{ primary: !a.action.includes('un') }" @click="act(a)">
+        <button
+          v-for="a in actions"
+          :key="a.action + a.label"
+          :class="{ primary: !a.action.includes('un') && !(a.action === 'retry-count' && !countFailed) }"
+          @click="act(a)"
+        >
           {{ a.label }}
         </button>
       </div>
+      <p v-if="election.state === 'mixing'" class="muted">
+        <template v-if="countFailed">A question's count failed (see below): fix the cause, then retry the count.</template>
+        <template v-else>Retrying is only needed if a count fails or a mix server stays unreachable; the count resumes by itself otherwise.</template>
+      </p>
     </div>
 
     <form v-if="schedulable" class="card stack" @submit.prevent="saveSchedule">
@@ -304,7 +352,19 @@ function act(a: (typeof ACTIONS)[number]) {
         </table>
         <template v-if="q.tally">
           <p v-if="q.tally.state === 'failed'" class="error">Count failed: {{ q.tally.error }}</p>
-          <p v-else-if="q.tally.state === 'pending'" class="muted">Counting…</p>
+          <div v-else-if="q.tally.state === 'pending'" class="stack" role="status">
+            <p class="row muted">
+              <span class="spinner" aria-hidden="true"></span>
+              <span>{{ countProgress(q)?.label ?? 'Counting…' }}</span>
+            </p>
+            <progress
+              v-if="countProgress(q)"
+              class="count"
+              :value="countProgress(q)!.done"
+              :max="countProgress(q)!.total"
+              :aria-label="`Count of “${q.spec.title}”: step ${countProgress(q)!.done + 1} of ${countProgress(q)!.total}`"
+            ></progress>
+          </div>
           <p v-else class="success">
             Counted and verified: {{ q.tally.result?.counts.map((c, i) => `${q.spec.answers[i]} ${c}`).join(', ') }}<template
               v-if="q.tally.result?.blank"
