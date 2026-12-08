@@ -7,10 +7,20 @@ handles authentication, elections, voter registration, casting and the
 bulletin board. Independent mixnet nodes decrypt, shuffle and prove in turn,
 and anyone can verify the count from public data.
 
-> **Status:** scaffold. evmlr-shuffle is a research prototype. Its README
-> lists open issues, notably that the per-layer proofs of encryption still
-> let anyone link ballots to votes, and that correct decryption is not
-> proven yet. Do not run real elections on it.
+> **Status:** scaffold. evmlr-shuffle is a research prototype that nobody has
+> reviewed externally, and the protocol has no security proof of its own.
+> Known open issues:
+>
+> - A malicious voter can, with small probability per ballot (estimated at
+>   1 in 1,700 at three servers), cast a valid ballot that a mix server
+>   cannot prove it decrypted, which stops the count.
+> - The shuffle's commitment is only backed by its binding argument up to
+>   about 195, 130 and 97 ballots per question at two, three and four
+>   servers.
+> - evmlr-shuffle before format version 6 lets a malicious mix server destroy
+>   votes in a count that still verifies. Use version 6 or later.
+>
+> Do not run real elections on it.
 
 ## Layout
 
