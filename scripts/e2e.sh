@@ -9,6 +9,7 @@
 #   E2E_REDIS_URL=redis://... scripts/e2e.sh
 #
 # Other knobs: E2E_DATABASE_URL (default: SQLite in the work dir),
+# E2E_BALLOT_BOX_PORT (default 8000; another one when, e.g., the Docker stack has it),
 # CHROMIUM (browser binary), E2E_BROWSER=0 to skip the browser test,
 # E2E_KEEP=1 to keep the work dir (logs, screenshots).
 set -euo pipefail
@@ -73,13 +74,15 @@ export BALLOT_BOX_SCHEDULE_SECONDS=1
 export BALLOT_BOX_MIXNET_NODES="${nodes%,}]"
 
 uv run --no-sync python -m ballot_box.db
-start ballot-box uv run --no-sync uvicorn ballot_box.app:create_app --factory --port 8000
+BB_PORT=${E2E_BALLOT_BOX_PORT:-8000}
+export BALLOT_BOX_URL=http://127.0.0.1:$BB_PORT # for the Vite proxy
+start ballot-box uv run --no-sync uvicorn ballot_box.app:create_app --factory --port "$BB_PORT"
 start worker uv run --no-sync celery -A ballot_box.worker worker --loglevel=info --concurrency=2
 start beat uv run --no-sync celery -A ballot_box.worker beat --loglevel=info --schedule "$WORK/beat-schedule"
 start vite bash -c "cd frontend && exec npx vite --port 5173 --strictPort"
 
 for j in 0 1; do wait_http "http://127.0.0.1:811$j/health" "mixnet node $j"; done
-wait_http http://127.0.0.1:8000/health "the ballot box"
+wait_http "$BALLOT_BOX_URL/health" "the ballot box"
 wait_http http://localhost:5173/ "vite"
 for _ in $(seq 60); do grep -q "ready" "$WORK/worker.log" && break; sleep 0.5; done
 

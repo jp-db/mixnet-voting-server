@@ -6,6 +6,8 @@ import { defineConfig } from 'vite';
 // (`make wasm` at the repository root builds evmlr-shuffle/wasm/build64/: wasm64
 // with WebAssembly SIMD, for Chrome 133, Firefox 134 and later).
 const evmlrWasmDir = fileURLToPath(new URL('../evmlr-shuffle/wasm', import.meta.url));
+// The ballot box the dev server proxies to (scripts/e2e.sh sets it when :8000 is taken).
+const ballotBox = process.env.BALLOT_BOX_URL ?? 'http://localhost:8000';
 
 export default defineConfig({
   plugins: [vue()],
@@ -17,9 +19,9 @@ export default defineConfig({
   },
   server: {
     fs: { allow: ['.', evmlrWasmDir] },
-    // The ballot box on :8000. Run it with BALLOT_BOX_PUBLIC_URL=http://localhost:5173:
+    // The ballot box (default :8000). Run it with BALLOT_BOX_PUBLIC_URL=http://localhost:5173:
     // that is the origin the browser sends, which the ballot box checks.
-    proxy: { '/api': 'http://localhost:8000', '/auth': 'http://localhost:8000' },
+    proxy: { '/api': ballotBox, '/auth': ballotBox },
   },
   worker: { format: 'es' },
 });

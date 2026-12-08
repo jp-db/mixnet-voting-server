@@ -16,5 +16,14 @@ evmlr-shuffle/**/*.bin
 evmlr-shuffle/*.so*
 evmlr-shuffle/wasm/build
 evmlr-shuffle/wasm/deps
+evmlr-shuffle/wasm/build64
+evmlr-shuffle/wasm/deps64
+# LaZer's own build in the submodule (built -march=native on the host): the
+# image builds it again, portably, from the sources and the bundled zips.
+evmlr-shuffle/**/*.a
+evmlr-shuffle/**/*.so
+evmlr-shuffle/third_party/lazer/lazer.h
+evmlr-shuffle/third_party/lazer/third_party/hexl-development
+evmlr-shuffle/third_party/lazer/third_party/Falcon-impl-20211101
 packages/evmlr-py/build
 packages/evmlr-py/src/evmlr/_evmlr_cffi*

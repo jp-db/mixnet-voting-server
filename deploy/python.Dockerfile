@@ -7,7 +7,7 @@ FROM ubuntu:26.04
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential libflint-dev libgmp-dev libmpfr-dev cmake unzip python3 python3-dev ca-certificates \
+      build-essential libflint-dev libgmp-dev libmpfr-dev cmake unzip git python3 python3-dev ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
@@ -20,10 +20,12 @@ WORKDIR /src
 # Portable builds, so the image runs on any x86-64 host with AVX2 and AES-NI
 # (x86-64-v3), which evmlr needs anyway, not only on CPUs like the build
 # machine's: LaZer with explicit flags instead of its -march=native default
-# (its Falcon flags kept), then evmlr with ARCH= (no -march=native).
+# (its Falcon flags kept; x86-64-v3 has no AES, which LaZer's AES-256-CTR
+# uses), then evmlr with ARCH= (no -march=native). HEXL's CMake clones
+# Google's cpu_features while it configures, hence git.
 COPY evmlr-shuffle evmlr-shuffle
 RUN make -C evmlr-shuffle/third_party/lazer -j"$(nproc)" \
-      CFLAGS="-Wall -O3 -march=x86-64-v3 -fomit-frame-pointer -DFALCON_FPNATIVE -DFALCON_AVX2 -DFALCON_FMA" \
+      CFLAGS="-Wall -O3 -march=x86-64-v3 -maes -fomit-frame-pointer -DFALCON_FPNATIVE -DFALCON_AVX2 -DFALCON_FMA" \
       liblazer.a src/lazer_shared.o src/hexl_shared.o \
       $(for f in codec common falcon fft fpr keygen rng shake sign vrfy; do \
           printf ' third_party/Falcon-impl-20211101/%s_shared.o' "$f"; done) \

@@ -21,8 +21,13 @@ import evmlr
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5173"
 HDR = {"Origin": BASE}
+# The ballot box checks each ballot's proof before it answers: a LaZer
+# verification, 0.85 s at two mix servers and 2.4 s at three.
+TIMEOUT = 120
 admin = httpx.Client(
-    base_url=BASE, headers={"Authorization": f"Bearer {os.environ['BALLOT_BOX_ADMIN_TOKEN']}"}
+    base_url=BASE,
+    headers={"Authorization": f"Bearer {os.environ['BALLOT_BOX_ADMIN_TOKEN']}"},
+    timeout=TIMEOUT,
 )
 PW = "smoke test password"
 
@@ -33,12 +38,12 @@ def ok(r, code=None):
 
 
 def browser(user):
-    c = httpx.Client(base_url=BASE, headers=HDR)
+    c = httpx.Client(base_url=BASE, headers=HDR, timeout=TIMEOUT)
     ok(c.post("/auth/password/login", json={"username": user, "password": PW}), 204)
     return c
 
 
-def wait(eid, state, timeout=120):
+def wait(eid, state, timeout=600):
     t = time.monotonic()
     while time.monotonic() - t < timeout:
         e = ok(manager.get(f"/api/admin/elections/{eid}"))
@@ -99,10 +104,10 @@ print("cast 7 ballots through the proxy")
 ok(manager.post(f"/api/admin/elections/{eid}/close"))
 ok(manager.post(f"/api/admin/elections/{eid}/count"))
 e, dt = wait(eid, "tallied")
-print(f"count via Celery (2 questions x 2 nodes): {dt:.1f}s")
+print(f"count via Celery (2 questions x {len(e['mix_servers'])} nodes): {dt:.1f}s")
 ok(manager.post(f"/api/admin/elections/{eid}/publish"))
 
-web = httpx.Client(base_url=BASE)
+web = httpx.Client(base_url=BASE, timeout=TIMEOUT)
 res = ok(web.get(f"/api/elections/{eid}/results"))["questions"]
 for r in res:
     print(f"q{r['index']}: {r['result']} discarded={r['discarded']}")
